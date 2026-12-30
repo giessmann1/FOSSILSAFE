@@ -10,6 +10,7 @@ import { useToast } from "@/contexts/toastStore"
 import AddUserModal from "@/components/AddUserModal"
 import CatalogExportModal from "@/components/maintenance/CatalogExportModal"
 import AddSourceModal from "@/components/AddSourceModal"
+import SourceBackupPanel from "@/components/SourceBackupPanel"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
 import DiagnosticsHistory from "@/components/DiagnosticsHistory"
 import HealthChecksList from "@/components/diagnostics/HealthChecksList"
@@ -962,14 +963,15 @@ export default function SettingsPage() {
                                     <th className="px-6 py-4">Type</th>
                                     <th className="px-6 py-4">Configuration</th>
                                     <th className="px-6 py-4">Created At</th>
+                                    <th className="px-6 py-4">Backup</th>
                                     <th className="px-6 py-4 w-12"></th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[#27272a]">
                                 {sourcesLoading ? (
-                                    <tr><td colSpan={5} className="px-6 py-8 text-center text-[#a1a1aa]">Loading sources...</td></tr>
+                                    <tr><td colSpan={6} className="px-6 py-8 text-center text-[#a1a1aa]">Loading sources...</td></tr>
                                 ) : sources.length === 0 ? (
-                                    <tr><td colSpan={5} className="px-6 py-12 text-center text-[#a1a1aa] flex flex-col items-center gap-2">
+                                    <tr><td colSpan={6} className="px-6 py-12 text-center text-[#a1a1aa] flex flex-col items-center gap-2">
                                         <AppIcon name="folder_off" className="text-4xl opacity-50" />
                                         No sources configured
                                     </td></tr>
@@ -998,6 +1000,9 @@ export default function SettingsPage() {
                                         </td>
                                         <td className="px-6 py-4 text-[#a1a1aa] font-mono text-[10px] uppercase">
                                             {source.created_at ? formatLocalTimestamp(source.created_at) : '--'}
+                                        </td>
+                                        <td className="px-6 py-4 align-top">
+                                            <SourceBackupPanel source={source} />
                                         </td>
                                         <td className="px-6 py-4 text-right">
                                             <button

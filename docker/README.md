@@ -74,3 +74,22 @@ The path must match the FossilSafe source path exactly (it identifies the
 backup set). Output lists the data to write, the number of tapes and the next
 free tape names (`FS0002L5`, ...). `--exact` hashes files like a real job and
 stores the checksums in the cache, so the following backup scan is fast.
+
+## Per-source change check and "Back up now"
+
+Settings -> Sources shows a **Backup** column for each local source:
+
+- **Mode**: default backup mode of the source (Incremental for growing data
+  like Movies, Full for things like database dumps). Used by the check, by
+  "Back up now" and as the default in the backup wizard.
+- **Check for changes**: runs a plan in the background (survives closed
+  browsers; result stored in `/data/lib/plans/<source>.json`): files and bytes
+  to write and the tapes needed, continuing on the source's last tape if it
+  still has room, then the next free names (FS0002L5, ...).
+- **Back up now**: runs the preflight and starts the job with exactly those
+  tapes. Insert and load each tape when the job asks for it.
+
+New tapes must be LTFS-formatted before their first write, either in the Tapes
+page or automatically with `FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`.
+
+API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`.

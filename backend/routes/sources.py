@@ -39,6 +39,9 @@ def get_sources():
                 'bucket': s.get('s3_bucket', ''),
                 'region': s.get('s3_region', '')
             }
+            plan_service = getattr(current_app, 'plan_service', None)
+            if plan_service is not None:
+                s['backup_mode'] = plan_service.get_backup_mode(s.get('id', ''))
         return success_response(data={'sources': sources})
     except Exception as e:
         logger.error(f"Failed to list sources: {e}")
@@ -125,6 +128,12 @@ def create_source():
         }
         
         source_manager.store_source(payload)
+        plan_service = getattr(current_app, 'plan_service', None)
+        if plan_service is not None and data.get('backup_mode'):
+            try:
+                plan_service.set_backup_mode(source_id, data.get('backup_mode'))
+            except ValueError as mode_err:
+                return error_response(str(mode_err), status_code=400)
         return success_response(message="Source created successfully", data={'source_id': source_id})
     except Exception as e:
         logger.exception("Failed to create source")
@@ -254,3 +263,59 @@ def test_source_connection():
             return error_response(message, code="connection_failed", status_code=400)
 
     return error_response("Unsupported source type", code="invalid_request", status_code=400)
+
+
+def _plan_service():
+    return getattr(current_app, 'plan_service', None)
+
+
+@sources_bp.route('/api/sources/<source_id>/settings', methods=['PUT'])
+@require_role('operator')
+def update_source_settings(source_id: str):
+    """Update per-source settings (currently: default backup mode)."""
+    service = _plan_service()
+    if service is None:
+        return error_response("Plan service unavailable", status_code=503)
+    data = request.get_json(silent=True) or {}
+    mode = data.get('backup_mode')
+    if mode is None:
+        return error_response("backup_mode is required", status_code=400)
+    try:
+        service.set_backup_mode(source_id, mode)
+    except ValueError as e:
+        return error_response(str(e), status_code=400)
+    return success_response(data={'source_id': source_id, 'backup_mode': mode})
+
+
+@sources_bp.route('/api/sources/<source_id>/plan', methods=['GET'])
+@require_role('viewer')
+def get_source_plan(source_id: str):
+    """Latest change check for a source (running, completed, failed or none)."""
+    service = _plan_service()
+    if service is None:
+        return error_response("Plan service unavailable", status_code=503)
+    plan = service.get_plan(source_id)
+    return success_response(data={'plan': plan, 'backup_mode': service.get_backup_mode(source_id),
+                                  'suggested_start_tape': service.suggest_start_tape(source_id)})
+
+
+@sources_bp.route('/api/sources/<source_id>/plan', methods=['POST'])
+@require_role('operator')
+def start_source_plan(source_id: str):
+    """Start a background change check: what would a backup write, and to how many tapes."""
+    service = _plan_service()
+    if service is None:
+        return error_response("Plan service unavailable", status_code=503)
+    data = request.get_json(silent=True) or {}
+    try:
+        plan = service.start_plan(
+            source_id,
+            exact=bool(data.get('exact', False)),
+            start_tape=(data.get('start_tape') or None),
+            mode=data.get('mode'),
+        )
+    except LookupError as e:
+        return error_response(str(e), status_code=404)
+    except ValueError as e:
+        return error_response(str(e), status_code=400)
+    return success_response(data={'plan': plan}, status_code=202)

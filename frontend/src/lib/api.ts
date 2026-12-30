@@ -193,9 +193,33 @@ export interface ScheduleRecord {
     confirm_archive_delete?: boolean
 }
 
+export interface SourcePlan {
+    source_id: string
+    status: 'running' | 'completed' | 'failed' | 'interrupted'
+    mode?: 'full' | 'incremental'
+    started_at?: string
+    finished_at?: string
+    duration_seconds?: number
+    files_scanned?: number
+    error?: string
+    basis?: string
+    files_total?: number
+    bytes_total?: number
+    files_to_write?: number
+    bytes_to_write?: number
+    files_unchanged?: number
+    tapes_needed?: number
+    tape_names?: string[]
+    new_tapes?: string[]
+    start_tape?: string | null
+    bytes_per_tape?: number[]
+    files_too_large_for_a_tape?: number
+}
+
 export interface SourceItem {
     id: number
     name: string
+    backup_mode?: 'full' | 'incremental'
     type?: string
     source_type?: string
     source_path?: string
@@ -1063,6 +1087,26 @@ export class ApiClient {
         return this.request<{ message: string }>('/api/sources', {
             method: 'POST',
             body: JSON.stringify(data)
+        })
+    }
+
+    async getSourcePlan(sourceId: string) {
+        return this.request<{ plan: SourcePlan | null; backup_mode: 'full' | 'incremental'; suggested_start_tape?: string | null }>(
+            `/api/sources/${encodeURIComponent(sourceId)}/plan`
+        )
+    }
+
+    async startSourcePlan(sourceId: string, options: { exact?: boolean; start_tape?: string; mode?: 'full' | 'incremental' } = {}) {
+        return this.request<{ plan: SourcePlan }>(`/api/sources/${encodeURIComponent(sourceId)}/plan`, {
+            method: 'POST',
+            body: JSON.stringify(options)
+        })
+    }
+
+    async updateSourceSettings(sourceId: string, settings: { backup_mode: 'full' | 'incremental' }) {
+        return this.request<{ source_id: string; backup_mode: string }>(`/api/sources/${encodeURIComponent(sourceId)}/settings`, {
+            method: 'PUT',
+            body: JSON.stringify(settings)
         })
     }
 

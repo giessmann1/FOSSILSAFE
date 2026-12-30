@@ -49,3 +49,21 @@ def test_cancel_stops_waiting(monkeypatch):
     eng = _engine()
     monkeypatch.setattr(time, "sleep", lambda s: eng.cancel_flags[1].set())
     assert eng._await_manual_tape(1, _Ctl(None), "FS0002L5", 0, 2, 3) is False
+
+
+def test_auto_format_only_when_enabled_and_tape_is_new(monkeypatch):
+    import sqlite3
+    eng = _engine()
+    conn = sqlite3.connect(":memory:")
+    conn.execute("create table archived_files(tape_barcode text)")
+    eng.db._get_conn = lambda: conn
+    eng.db.get_tape = lambda b: {"ltfs_formatted": 0, "used_bytes": 0}
+    monkeypatch.delenv("FOSSILSAFE_AUTO_FORMAT_NEW_TAPES", raising=False)
+    assert eng._should_auto_format("FS0002L5") is False
+    monkeypatch.setenv("FOSSILSAFE_AUTO_FORMAT_NEW_TAPES", "1")
+    assert eng._should_auto_format("FS0002L5") is True
+    eng.db.get_tape = lambda b: {"ltfs_formatted": 1, "used_bytes": 0}
+    assert eng._should_auto_format("FS0001L5") is False
+    eng.db.get_tape = lambda b: None
+    conn.execute("insert into archived_files values ('FS0003L5')")
+    assert eng._should_auto_format("FS0003L5") is False

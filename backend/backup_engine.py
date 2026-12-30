@@ -232,6 +232,24 @@ class BackupEngine:
         
         self._lock = threading.Lock()
 
+    def _should_auto_format(self, barcode: str) -> bool:
+        if os.environ.get('FOSSILSAFE_AUTO_FORMAT_NEW_TAPES', '0').strip().lower() not in ('1', 'true', 'yes', 'on'):
+            return False
+        try:
+            tape = self.db.get_tape(barcode)
+        except Exception:
+            return False
+        if tape and (tape.get('ltfs_formatted') or int(tape.get('used_bytes') or 0) > 0):
+            return False
+        try:
+            conn = self.db._get_conn()
+            row = conn.execute('SELECT COUNT(*) FROM archived_files WHERE tape_barcode = ?', (barcode,)).fetchone()
+            if row and int(row[0]) > 0:
+                return False
+        except Exception:
+            return False
+        return True
+
     @staticmethod
     def _is_drive_only_controller(controller) -> bool:
         try:
@@ -2570,6 +2588,22 @@ class BackupEngine:
                         })
                         current_tape_idx += 1
                         continue
+
+                    # Optional: LTFS-format brand-new cartridges before the first write
+                    # (FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1). Only cartridges that FossilSafe
+                    # has never formatted and that hold no catalogued files qualify, and
+                    # mkltfs runs without --force, so existing LTFS volumes are never erased.
+                    if self._should_auto_format(tape_barcode):
+                        self.db.add_job_log(job_id, "warning", f"Formatting new tape {tape_barcode} with LTFS before first write")
+                        self._emit_job_update(job_id, 'running', f'Formatting new tape {tape_barcode}')
+                        try:
+                            if not controller.format_tape(tape_barcode, force=False, drive=drive):
+                                raise RuntimeError("format_tape returned False")
+                        except Exception as e:
+                            self.db.add_job_log(job_id, "error", f"Formatting {tape_barcode} failed: {e}")
+                            progress.errors.append({'type': 'format', 'tape': tape_barcode, 'error': str(e)})
+                            current_tape_idx += 1
+                            continue
 
                     # Mount LTFS
                     try:

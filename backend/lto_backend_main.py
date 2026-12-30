@@ -5019,6 +5019,12 @@ def initialize_app(config=None):
     app.file_service = file_service
     app.restore_service = restore_service
     app.diagnostic_service = diagnostic_service
+    try:
+        from backend.services.plan_service import PlanService
+        app.plan_service = PlanService(app.db, app.source_manager) if getattr(app, 'db', None) is not None else None
+    except Exception as plan_err:
+        app.plan_service = None
+        logging.getLogger(__name__).warning(f"Plan service unavailable: {plan_err}")
     if 'verification_service' in globals():
         app.verification_service = globals().get('verification_service')
     
@@ -5176,6 +5182,12 @@ def _initialize_dependent_services(tape_ctrl):
     app.file_service = file_service
     app.restore_service = restore_service
     app.diagnostic_service = diagnostic_service
+    try:
+        from backend.services.plan_service import PlanService
+        app.plan_service = PlanService(app.db, app.source_manager) if getattr(app, 'db', None) is not None else None
+    except Exception as plan_err:
+        app.plan_service = None
+        logging.getLogger(__name__).warning(f"Plan service unavailable: {plan_err}")
     app.health_service = health_service
     app.verification_service = verification_service
     

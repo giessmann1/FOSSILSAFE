@@ -107,6 +107,11 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
     const [selectedTape, setSelectedTape] = useState('')
     const [compression, setCompression] = useState(true)
     const [backupMode, setBackupMode] = useState<'full' | 'incremental'>('incremental')
+    useEffect(() => {
+        if (selectedSourceId == null) return
+        const src = sources.find(s => String(s.id) === String(selectedSourceId))
+        if (src?.backup_mode) setBackupMode(src.backup_mode)
+    }, [selectedSourceId, sources])
     const [additionalTapes, setAdditionalTapes] = useState('')
     const [encryption, setEncryption] = useState<'none' | 'software' | 'hardware'>('none')
     const [encryptionPassword, setEncryptionPassword] = useState('')

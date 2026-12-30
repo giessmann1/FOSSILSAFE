@@ -15,6 +15,10 @@ services:
       FOSSILSAFE_ALLOWED_ORIGINS: "https://backupserver.locally:8443"
       # Name written into the self-signed certificate on first start
       FOSSILSAFE_DOMAIN: "backupserver.locally"
+      # "1" = LTFS-format brand-new tapes automatically before their first write
+      # (only tapes FossilSafe never formatted and that hold no catalogued files;
+      # mkltfs runs without --force). "0" = format new tapes yourself first.
+      FOSSILSAFE_AUTO_FORMAT_NEW_TAPES: "0"
     ports:
       - "8443:443"
     volumes:
