@@ -31,6 +31,7 @@ from backend.sources.rclone_source import RcloneSource
 from backend.tape_controller import TapeLibraryController as TapeController
 from backend.streaming_pipeline import is_streaming_enabled
 from backend.config_store import get_data_dir
+from backend.utils.checksum_cache import ChecksumCache, checksum_cache_enabled
 from backend.utils.encryption import EncryptionManager, HEADER_v1, HEADER_v2, is_encrypted_header
 from dataclasses import dataclass, field
 from enum import Enum
@@ -288,22 +289,41 @@ class BackupEngine:
                 result = RcloneSource.list_files(s3_bucket, "")
                 return result.get('entries', [])
 
-            for root, _, filenames in os.walk(base_path):
-                for filename in filenames:
-                    if cancel_check():
-                        raise RuntimeError("Backup cancelled during scan")
-                    file_path = os.path.join(root, filename)
-                    try:
-                        stat = os.stat(file_path)
-                    except Exception:
-                        continue
-                    checksum = self.calculate_checksum(file_path)
-                    relative_path = os.path.relpath(file_path, base_path).replace('\\', '/')
-                    files.append({
-                        'path': relative_path,
-                        'size': stat.st_size,
-                        'checksum': checksum
-                    })
+            cache = None
+            if checksum_cache_enabled():
+                try:
+                    cache = ChecksumCache(os.path.join(get_data_dir(), 'checksum_cache.db')).__enter__()
+                except Exception as e:
+                    logger.warning(f"Checksum cache unavailable, hashing every file: {e}")
+                    cache = None
+            try:
+                for root, _, filenames in os.walk(base_path):
+                    for filename in filenames:
+                        if cancel_check():
+                            raise RuntimeError("Backup cancelled during scan")
+                        file_path = os.path.join(root, filename)
+                        try:
+                            stat = os.stat(file_path)
+                        except Exception:
+                            continue
+                        if cache is not None:
+                            checksum, _hit = cache.get_or_compute(file_path, stat, self.calculate_checksum)
+                        else:
+                            checksum = self.calculate_checksum(file_path)
+                        relative_path = os.path.relpath(file_path, base_path).replace('\\', '/')
+                        files.append({
+                            'path': relative_path,
+                            'size': stat.st_size,
+                            'mtime': stat.st_mtime,
+                            'checksum': checksum
+                        })
+            finally:
+                if cache is not None:
+                    logger.info(
+                        f"Source scan checksum cache: {cache.hits} reused, {cache.misses} hashed "
+                        f"({cache.hashed_bytes} bytes read)"
+                    )
+                    cache.__exit__(None, None, None)
         finally:
             if mount_point:
                 if source_type == 'smb':
