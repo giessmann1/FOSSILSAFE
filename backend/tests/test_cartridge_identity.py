@@ -153,3 +153,12 @@ def test_no_automatic_reload_after_manual_eject():
     c._suppress_autoload = True
     assert c.ensure_medium_loaded(0) is False
     assert not any("load" in cmd for cmd in loads)
+
+
+def test_hashed_ltfs_serial_matches_its_tape_name():
+    from backend.tape_controller import TapeLibraryController as T
+    serial = T._derive_tape_serial(None, "TAPE-01")
+    assert serial == "GP2TGG"
+    assert T._barcodes_match("TAPE-01", serial)
+    assert not T._barcodes_match("TAPE-02", serial)
+    assert T._barcodes_match("FS0001L5", "FS0001")

@@ -1234,6 +1234,14 @@ class TapeLibraryController:
             return True
         if len(exp) == 6 and len(det) > 6 and det.startswith(exp):
             return True
+        # Names that are not 6/8 alphanumerics (e.g. "TAPE-01") were formatted
+        # with a serial hashed from the name; accept that serial as a match.
+        if len(det) == 6:
+            try:
+                if TapeLibraryController._derive_tape_serial(None, exp) == det:
+                    return True
+            except ValueError:
+                pass
         return False
 
     def _get_drive_barcode(self, device: str) -> Optional[str]:
