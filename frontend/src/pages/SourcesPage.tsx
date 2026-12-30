@@ -6,6 +6,7 @@ import { formatLocalTimestamp } from "@/lib/format"
 import { useToast } from "@/contexts/toastStore"
 import AddSourceModal from "@/components/AddSourceModal"
 import SourceBackupPanel from "@/components/SourceBackupPanel"
+import SourcesSummary from "@/components/SourcesSummary"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
 import { AppIcon } from "@/components/ui/AppIcon"
 
@@ -21,6 +22,7 @@ export default function SourcesPage() {
     const [sources, setSources] = useState<SourceRecord[]>([])
     const [sourcesLoading, setSourcesLoading] = useState(false)
     const [showSourceModal, setShowSourceModal] = useState(false)
+    const [refreshKey, setRefreshKey] = useState(0)
     const [confirmModal, setConfirmModal] = useState<{
         isOpen: boolean
         title: string
@@ -96,6 +98,8 @@ export default function SourcesPage() {
                         </button>
                     </div>
 
+                    <SourcesSummary onChecked={() => setRefreshKey(k => k + 1)} />
+
                     <div className="bg-[#121214] border border-[#27272a] rounded overflow-hidden">
                         <table className="w-full text-left text-xs">
                             <thead className="bg-[#18181b] text-[9px] font-bold uppercase tracking-widest text-[#a1a1aa] border-b border-[#27272a]">
@@ -143,7 +147,7 @@ export default function SourcesPage() {
                                             {source.created_at ? formatLocalTimestamp(source.created_at) : '--'}
                                         </td>
                                         <td className="px-6 py-4 align-top">
-                                            <SourceBackupPanel source={source} />
+                                            <SourceBackupPanel key={`${source.id}:${refreshKey}`} source={source} />
                                         </td>
                                         <td className="px-6 py-4 text-right">
                                             <button

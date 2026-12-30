@@ -201,6 +201,32 @@ export interface TapeNaming {
     generation: string
 }
 
+export interface PlanSummary {
+    totals: {
+        sources: number
+        checked: number
+        running: number
+        ready: number
+        bytes_to_write: number
+        new_tapes_needed: number
+        unused_tapes_on_hand: number
+        tapes_to_order: number
+        oldest_check: string | null
+    }
+    sources: Array<{
+        source_id: string
+        name: string
+        backup_mode: 'full' | 'incremental'
+        status: string
+        finished_at?: string
+        bytes_to_write: number
+        new_tapes_needed: number
+        continues_on?: string | null
+        fills_new_tape: boolean
+    }>
+    unused_tapes: string[]
+}
+
 export interface SourcePlan {
     source_id: string
     status: 'running' | 'completed' | 'failed' | 'interrupted'
@@ -1131,6 +1157,14 @@ export class ApiClient {
             method: 'PUT',
             body: JSON.stringify(naming)
         })
+    }
+
+    async getPlanSummary() {
+        return this.request<PlanSummary>('/api/sources/plan-summary')
+    }
+
+    async checkAllSources() {
+        return this.request<{ started: SourcePlan[] }>('/api/sources/plan-all', { method: 'POST' })
     }
 
     async getSourcePlan(sourceId: string) {

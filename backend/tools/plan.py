@@ -233,7 +233,7 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
                 n_tapes = len(packed["tape_bytes"])
         new_needed = n_tapes - (1 if uses_start else 0)
         names = ([start_tape] if uses_start else []) + \
-            tape_naming.next_free_names(conn, max(0, new_needed), tape_naming.validate(naming))
+            tape_naming.allocate(conn, max(0, new_needed), tape_naming.validate(naming))
 
         return {
             "source": source,

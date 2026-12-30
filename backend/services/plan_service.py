@@ -178,6 +178,78 @@ class PlanService:
         except Exception as e:
             logger.debug(f"tape_ready notification failed: {e}")
 
+    # -- all sources --------------------------------------------------------
+
+    def plannable_sources(self) -> List[Dict]:
+        try:
+            sources = self.db.list_sources() or []
+        except Exception:
+            return []
+        return [s for s in sources if (s.get("source_type") or "").lower() in PLANNABLE_SOURCE_TYPES]
+
+    def start_all(self) -> List[Dict]:
+        started = []
+        for src in self.plannable_sources():
+            sid = str(src.get("id"))
+            try:
+                started.append(self.start_plan(sid))
+            except Exception as e:
+                started.append({"source_id": sid, "status": "failed", "error": str(e)})
+        return started
+
+    def summary(self) -> Dict:
+        """Totals across all local sources from their latest checks.
+
+        Each source uses its own tapes, so new tapes add up across sources.
+        Unused registered tapes count as spares that reduce what to order."""
+        rows = []
+        totals = {"sources": 0, "checked": 0, "running": 0, "ready": 0,
+                  "bytes_to_write": 0, "new_tapes_needed": 0}
+        oldest = None
+        for src in self.plannable_sources():
+            sid = str(src.get("id"))
+            plan = self.get_plan(sid) or {}
+            status = plan.get("status") or "never"
+            new_tapes = len(plan.get("new_tapes") or []) if status == "completed" else 0
+            row = {
+                "source_id": sid,
+                "name": src.get("display_name") or sid,
+                "backup_mode": self.get_backup_mode(sid),
+                "status": status,
+                "finished_at": plan.get("finished_at"),
+                "bytes_to_write": int(plan.get("bytes_to_write") or 0) if status == "completed" else 0,
+                "new_tapes_needed": new_tapes,
+                "continues_on": plan.get("start_tape") if status == "completed" else None,
+                "fills_new_tape": bool(plan.get("fills_new_tape")) if status == "completed" else False,
+            }
+            rows.append(row)
+            totals["sources"] += 1
+            if status == "running":
+                totals["running"] += 1
+            if status == "completed":
+                totals["checked"] += 1
+                totals["bytes_to_write"] += row["bytes_to_write"]
+                totals["new_tapes_needed"] += new_tapes
+                totals["ready"] += 1 if row["fills_new_tape"] else 0
+                ts = _parse_ts(plan.get("finished_at"))
+                if ts and (oldest is None or ts < oldest):
+                    oldest = ts
+        spares: List[str] = []
+        try:
+            from backend.tools.plan import _connect_ro
+            from backend.utils import tape_naming
+            conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
+            try:
+                spares = tape_naming.unused_registered_tapes(conn)
+            finally:
+                conn.close()
+        except Exception:
+            spares = []
+        totals["unused_tapes_on_hand"] = len(spares)
+        totals["tapes_to_order"] = max(0, totals["new_tapes_needed"] - len(spares))
+        totals["oldest_check"] = oldest.isoformat() if oldest else None
+        return {"totals": totals, "sources": rows, "unused_tapes": spares}
+
     # -- plans ----------------------------------------------------------------
 
     def _plan_path(self, source_id: str) -> str:
@@ -223,7 +295,7 @@ class PlanService:
             from backend.utils import tape_naming
             conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
             try:
-                names = tape_naming.next_free_names(conn, new_count)
+                names = tape_naming.allocate(conn, new_count)
             finally:
                 conn.close()
         except Exception:

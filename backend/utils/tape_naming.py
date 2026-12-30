@@ -105,3 +105,40 @@ def next_free_names(conn: sqlite3.Connection, count: int, cfg: Optional[Dict] = 
     if len(names) < count:
         raise ValueError("No free tape names left in this naming scheme; increase digits or change prefix")
     return names
+
+
+def unused_registered_tapes(conn: sqlite3.Connection) -> List[str]:
+    """Registered tapes that hold no catalogued files and are not claimed by an
+    unfinished job: blank spares that should be used before new names."""
+    try:
+        rows = list(conn.execute(
+            "SELECT t.barcode FROM tapes t "
+            "WHERE COALESCE(t.status, 'available') = 'available' "
+            "AND COALESCE(t.used_bytes, 0) = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM archived_files a WHERE a.tape_barcode = t.barcode) "
+            "ORDER BY t.barcode"
+        ))
+    except sqlite3.Error:
+        return []
+    claimed = set()
+    marks = ",".join("?" * len(ACTIVE_JOB_STATUSES))
+    try:
+        for row in conn.execute(f"SELECT tapes FROM jobs WHERE status IN ({marks})", ACTIVE_JOB_STATUSES):
+            try:
+                claimed.update(str(t).upper() for t in json.loads(row[0] or "[]"))
+            except (TypeError, ValueError):
+                pass
+    except sqlite3.Error:
+        pass
+    out = []
+    for (barcode,) in rows:
+        b = str(barcode or "")
+        if b and b.upper() not in claimed and not b.upper().startswith("CLN"):
+            out.append(b)
+    return out
+
+
+def allocate(conn: sqlite3.Connection, count: int, cfg: Optional[Dict] = None) -> List[str]:
+    """Names for ``count`` new tapes: unused registered spares first, then new names."""
+    spares = unused_registered_tapes(conn)[:count]
+    return spares + (next_free_names(conn, count - len(spares), cfg) if count > len(spares) else [])

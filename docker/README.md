@@ -98,7 +98,14 @@ The **Sources** page (main menu) shows a **Backup** column for each local source
 New tapes must be LTFS-formatted before their first write, either in the Tapes
 page or automatically with `FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`.
 
-API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`
+- **Across all sources** (top of the Sources page): **Check all sources**
+  starts a check for every local source; the card adds up data to write and
+  new tapes needed (one source per tape, so tapes add up), shows unused
+  registered tapes on hand and how many tapes to order. Unused registered
+  tapes are allocated before new names.
+
+API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`,
+`GET /api/sources/plan-summary`, `POST /api/sources/plan-all`
 (`backup_mode`, `plan_interval_days`). Disable the scheduler with
 `FOSSILSAFE_DISABLE_PLAN_SCHEDULER=1`.
 

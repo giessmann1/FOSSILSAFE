@@ -136,3 +136,30 @@ def test_tape_fill_summary_excludes_start_tape():
                              "usable_bytes_per_tape": 1000})
     assert out == {"new_tape_bytes": 1300, "new_tape_fill_ratio": 1.3,
                    "fills_new_tape": True, "full_new_tapes": 1}
+
+
+def test_summary_adds_new_tapes_across_sources_and_subtracts_spares(env):
+    svc, db = env
+    (db.sources["movies"]["source_path"])
+    music = os.path.join(os.path.dirname(db.sources["movies"]["source_path"]), "Music")
+    os.mkdir(music)
+    open(os.path.join(music, "a.flac"), "wb").write(b"y" * 10)
+    db.sources["music"] = {"id": "music", "source_type": "local", "source_path": music, "display_name": "Music"}
+    db.sources["share"] = {"id": "share", "source_type": "smb", "source_path": "//x/y"}
+    db.list_sources = lambda: list(db.sources.values())
+    c = sqlite3.connect(db.path)
+    c.execute("create table if not exists settings(key text primary key, value text)")
+    c.execute("alter table tapes add column location text")
+    c.execute("insert into tapes (barcode, capacity_bytes, used_bytes, status) values ('FS0009L5', 1500000000000, 0, 'available')")
+    c.commit()
+    svc.start_all()
+    for sid in ("movies", "music"):
+        _wait(svc, sid)
+    out = svc.summary()
+    t = out["totals"]
+    assert t["sources"] == 2 and t["checked"] == 2           # smb source not plannable
+    assert t["new_tapes_needed"] == 2                          # one tape per source
+    assert t["unused_tapes_on_hand"] == 1 and t["tapes_to_order"] == 1
+    # the spare is allocated before new names
+    names = sorted(n for s in ("movies", "music") for n in svc.get_plan(s)["new_tapes"])
+    assert "FS0009L5" in names

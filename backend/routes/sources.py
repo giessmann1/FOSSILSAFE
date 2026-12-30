@@ -141,6 +141,26 @@ def create_source():
         # Do not return str(e) as it may contain credentials from the payload
         return error_response("Failed to create source configuration. Check logs for details.")
 
+@sources_bp.route('/api/sources/plan-summary', methods=['GET'])
+@require_role('viewer')
+def get_plan_summary():
+    """Totals across all sources: data to write, new tapes needed, tapes to order."""
+    service = getattr(current_app, 'plan_service', None)
+    if service is None:
+        return error_response("Plan service unavailable", status_code=503)
+    return success_response(data=service.summary())
+
+
+@sources_bp.route('/api/sources/plan-all', methods=['POST'])
+@require_role('operator')
+def start_all_plans():
+    """Start a change check for every local source."""
+    service = getattr(current_app, 'plan_service', None)
+    if service is None:
+        return error_response("Plan service unavailable", status_code=503)
+    return success_response(data={'started': service.start_all()}, status_code=202)
+
+
 @sources_bp.route('/api/sources/<source_id>', methods=['DELETE'])
 @require_role('admin')
 def delete_source(source_id: str):
