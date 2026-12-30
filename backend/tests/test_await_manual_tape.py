@@ -19,6 +19,9 @@ def _engine():
     eng.webhook_service = None
     eng.cancel_flags = {1: threading.Event()}
     eng._emit_job_update = MagicMock()
+    eng.adopted_tapes = {}
+    eng.awaiting_format = {}
+    eng.format_approvals = set()
     return eng
 
 
@@ -114,3 +117,54 @@ def test_unassigned_tape_is_not_used_for_a_tape_that_holds_data(monkeypatch):
     ctl = _AdoptCtl("unassigned")
     assert eng._await_manual_tape(1, ctl, "FS0001L5", 0, 1, 2) is False
     assert ctl.manual_tape_barcode is None
+
+
+def _fmt_engine():
+    eng = _engine()
+    eng.adopted_tapes = {}
+    eng.awaiting_format = {}
+    eng.format_approvals = set()
+    return eng
+
+
+def test_format_waits_for_operator_approval(monkeypatch):
+    eng = _fmt_engine()
+    seen = {}
+
+    def fake_sleep(_):
+        seen["prompt"] = eng.waiting_jobs_snapshot = dict(eng.awaiting_format)
+        eng.format_approvals.add(1)
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    assert eng._await_format_approval(1, "TAPE-02") is True
+    assert seen["prompt"] == {1: "TAPE-02"}       # UI could see the request
+    assert eng.awaiting_format == {}               # cleared afterwards
+    assert eng.format_approvals == set()           # approval used once
+
+
+def test_format_not_done_when_cancelled(monkeypatch):
+    eng = _fmt_engine()
+    monkeypatch.setattr(time, "sleep", lambda s: eng.cancel_flags[1].set())
+    assert eng._await_format_approval(1, "TAPE-02") is False
+    assert eng.awaiting_format == {}
+
+
+def test_waiting_jobs_reports_stage():
+    import sqlite3
+    eng = _fmt_engine()
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("create table jobs(id integer, name text, tapes text, status text);"
+                       "insert into jobs values (20, 'Video Clips', '[\"TAPE-02\"]', 'queued_waiting_media');"
+                       "insert into jobs values (19, 'Books', '[\"TAPE-01\"]', 'completed');")
+    eng.db._get_conn = lambda: conn
+    assert eng.waiting_jobs() == [{"job_id": 20, "name": "Video Clips", "tape": "TAPE-02", "stage": "insert"}]
+    eng.awaiting_format[20] = "TAPE-02"
+    assert eng.waiting_jobs()[0]["stage"] == "format"
+
+
+def test_format_wait_ends_when_tape_is_ejected(monkeypatch):
+    eng = _fmt_engine()
+    ctl = _Ctl("TAPE-02")
+    monkeypatch.setattr(time, "sleep", lambda s: setattr(ctl, "manual_tape_barcode", None))
+    assert eng._await_format_approval(1, "TAPE-02", ctl) == "ejected"
+    assert eng.awaiting_format == {}

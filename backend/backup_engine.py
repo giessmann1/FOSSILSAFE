@@ -231,6 +231,11 @@ class BackupEngine:
         self.job_locks: Dict[int, threading.Lock] = {}
         self.pause_flags: Dict[int, threading.Event] = {}
         self.cancel_flags: Dict[int, threading.Event] = {}
+        # Drive-only: tapes a job registered itself from an unassigned cartridge,
+        # tapes waiting for the operator to approve formatting, and approvals.
+        self.adopted_tapes: Dict[int, set] = {}
+        self.awaiting_format: Dict[int, str] = {}
+        self.format_approvals: set = set()
         self.drive_locks = defaultdict(threading.Lock)
         
         self._lock = threading.Lock()
@@ -319,6 +324,7 @@ class BackupEngine:
             except Exception as e:
                 self.db.add_job_log(job_id, "warning", f"Could not register the unassigned tape as {barcode}: {e}")
                 return False
+            self.adopted_tapes.setdefault(job_id, set()).add(barcode)
             self.db.add_job_log(job_id, "info",
                                 f"Unassigned tape (serial {det.get('serial') or 'unknown'}) found in drive {drive}; "
                                 f"registered as {barcode}. Label it {barcode}.")
@@ -360,6 +366,70 @@ class BackupEngine:
                 self.cancel_flags[job_id].set()
                 return False
             time.sleep(5)
+
+    def _await_format_approval(self, job_id: int, barcode: str, controller=None):
+        """A tape this job registered from an unassigned cartridge could not be
+        mounted (not LTFS-formatted). Wait until the operator approves formatting
+        it (POST /api/jobs/<id>/approve-format) or cancels the job."""
+        message = (f"New tape {barcode} is not formatted. Approve formatting it "
+                   f"(nothing is overwritten if it already holds an LTFS volume), or press Eject "
+                   f"and insert another tape.")
+        self.awaiting_format[job_id] = barcode
+        self.db.add_job_log(job_id, "warning", message)
+        self.db.update_job_status(job_id, 'queued_waiting_media', message=message)
+        self._emit_job_update(job_id, 'queued_waiting_media', message)
+        try:
+            while True:
+                if self.cancel_flags[job_id].is_set():
+                    return False
+                if job_id in self.format_approvals:
+                    self.format_approvals.discard(job_id)
+                    self.db.add_job_log(job_id, "info", f"Formatting of {barcode} approved by the operator")
+                    self.db.update_job_status(job_id, 'running', message=f"Formatting {barcode}")
+                    self._emit_job_update(job_id, 'running', f"Formatting {barcode}")
+                    return True
+                if controller is not None and getattr(controller, 'manual_tape_barcode', barcode) != barcode:
+                    return "ejected"
+                time.sleep(2)
+        finally:
+            self.awaiting_format.pop(job_id, None)
+
+    def _release_adopted_tape(self, job_id: int, barcode: str) -> None:
+        """The operator ejected a new, unformatted tape instead of formatting it:
+        forget that registration so another cartridge can take the name."""
+        self.adopted_tapes.get(job_id, set()).discard(barcode)
+        try:
+            conn = self.db._get_conn()
+            if not conn.execute("SELECT 1 FROM archived_files WHERE tape_barcode = ? LIMIT 1", (barcode,)).fetchone():
+                conn.execute("DELETE FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",))
+                conn.execute("DELETE FROM tapes WHERE barcode = ?", (barcode,))
+                conn.commit()
+        except Exception:
+            pass
+        self.db.add_job_log(job_id, "info", f"Unformatted tape ejected; {barcode} is free for another cartridge")
+
+    def waiting_jobs(self) -> List[Dict]:
+        """Jobs that need the operator at the drive (for the UI prompt)."""
+        out = []
+        try:
+            rows = self.db._get_conn().execute(
+                "SELECT id, name, tapes FROM jobs WHERE status = 'queued_waiting_media' ORDER BY id").fetchall()
+        except Exception:
+            return out
+        for row in rows:
+            job_id, name, tapes = row[0], row[1], row[2]
+            try:
+                tape_list = json.loads(tapes or "[]")
+            except (TypeError, ValueError):
+                tape_list = []
+            fmt = self.awaiting_format.get(job_id)
+            wanted = fmt
+            if not wanted:
+                adopted = self.adopted_tapes.get(job_id) or set()
+                wanted = next((t for t in tape_list if t not in adopted), tape_list[-1] if tape_list else None)
+            out.append({"job_id": job_id, "name": name, "tape": wanted,
+                        "stage": "format" if fmt else "insert"})
+        return out
 
     def _scan_source_with_hashes(
         self,
@@ -2781,7 +2851,39 @@ class BackupEngine:
 
                     # Mount LTFS
                     try:
-                        mount_point = controller.mount_ltfs(tape_barcode, drive)
+                        needs_format = False
+                        while True:
+                            try:
+                                mount_point = controller.mount_ltfs(tape_barcode, drive)
+                                break
+                            except Exception as first_mount_err:
+                                # A brand-new cartridge this job just registered: offer to format it.
+                                if tape_barcode not in (self.adopted_tapes.get(job_id) or set()):
+                                    raise
+                                self.db.add_job_log(job_id, "warning",
+                                                    f"New tape {tape_barcode} could not be mounted: {first_mount_err}")
+                                outcome = self._await_format_approval(job_id, tape_barcode, controller)
+                                if outcome == "ejected":
+                                    self._release_adopted_tape(job_id, tape_barcode)
+                                    if not self._await_manual_tape(job_id, controller, tape_barcode, drive,
+                                                                   current_tape_idx + 1, len(tapes)):
+                                        raise RuntimeError(f"No tape inserted for {tape_barcode}")
+                                    continue
+                                if not outcome:
+                                    raise RuntimeError(f"Formatting {tape_barcode} was not approved")
+                                needs_format = True
+                                break
+                        if needs_format:
+                            if not controller.format_tape(tape_barcode, force=False, drive=drive):
+                                raise RuntimeError(f"Formatting {tape_barcode} failed")
+                            self.db.add_job_log(job_id, "info", f"Tape {tape_barcode} formatted with LTFS")
+                            try:
+                                fconn = self.db._get_conn()
+                                fconn.execute("UPDATE tapes SET ltfs_formatted = 1 WHERE barcode = ?", (tape_barcode,))
+                                fconn.commit()
+                            except Exception:
+                                pass
+                            mount_point = controller.mount_ltfs(tape_barcode, drive)
                         if not mount_point:
                             raise RuntimeError(f"mount_ltfs returned empty mount point for {tape_barcode}")
                         if hasattr(controller, '_get_mounted_tape'):

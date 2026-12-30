@@ -1602,6 +1602,28 @@ def get_inserted_tape():
     return success_response(data=data)
 
 
+@tapes_bp.route('/api/drive-only/waiting-jobs', methods=['GET'])
+@require_role('viewer')
+def drive_waiting_jobs():
+    """Jobs waiting for the operator at the drive: insert a tape or approve formatting."""
+    engine = getattr(current_app, 'backup_engine', None)
+    jobs = engine.waiting_jobs() if engine and hasattr(engine, 'waiting_jobs') else []
+    return success_response(data={'jobs': jobs})
+
+
+@tapes_bp.route('/api/jobs/<int:job_id>/approve-format', methods=['POST'])
+@require_role('operator')
+def approve_job_format(job_id):
+    """Allow a waiting backup to LTFS-format the new tape it registered (no --force)."""
+    engine = getattr(current_app, 'backup_engine', None)
+    if not engine or job_id not in getattr(engine, 'awaiting_format', {}):
+        return error_response("This job is not waiting to format a tape", status_code=409)
+    barcode = engine.awaiting_format[job_id]
+    engine.format_approvals.add(job_id)
+    current_app.log_info(f"Formatting of new tape {barcode} approved for job {job_id}", 'tape')
+    return success_response(message=f"Formatting {barcode}", data={'job_id': job_id, 'tape': barcode})
+
+
 @tapes_bp.route('/api/drive-only/register-new', methods=['POST'])
 @require_role('operator')
 def register_new_tape():

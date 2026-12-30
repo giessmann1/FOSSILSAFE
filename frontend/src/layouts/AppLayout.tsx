@@ -11,6 +11,7 @@ import { useToast } from "@/contexts/toastStore"
 import { formatStorageBytes, isActiveJobStatus } from "@/lib/format"
 import { isCleaningTape, isPlaceholderTape } from "@/lib/media"
 import { AppIcon } from "@/components/ui/AppIcon"
+import TapeRequestPrompt from "@/components/TapeRequestPrompt"
 
 const ROUTE_TO_HELP_SECTION: Record<string, string> = {
     '/': 'dashboard',
@@ -511,6 +512,7 @@ export default function AppLayout() {
 
                 {/* Dashboard/Page Content */}
                 <div className="flex-1 overflow-y-auto p-4 md:p-6 scroll-smooth custom-scrollbar">
+                    {!isDemoMode && <TapeRequestPrompt />}
                     {tapeChangeAlert && (
                         <div role="alert" className="mb-4 p-3 rounded border border-amber-500/40 bg-amber-500/10 flex items-center justify-between gap-4">
                             <span className="text-xs text-amber-200 font-medium">{tapeChangeAlert.message}</span>

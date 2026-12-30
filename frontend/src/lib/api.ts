@@ -1192,6 +1192,15 @@ export class ApiClient {
         }>(`/api/drive-only/inserted${fresh ? '?fresh=1' : ''}`)
     }
 
+    async getWaitingJobs() {
+        return this.request<{ jobs: { job_id: number; name: string; tape: string | null; stage: 'insert' | 'format' }[] }>(
+            '/api/drive-only/waiting-jobs')
+    }
+
+    async approveJobFormat(jobId: number) {
+        return this.request<{ job_id: number; tape: string }>(`/api/jobs/${jobId}/approve-format`, { method: 'POST' })
+    }
+
     async ejectDriveTape() {
         return this.request<{ previous_tape: string | null }>('/api/drive-only/eject-tape', { method: 'POST' })
     }
