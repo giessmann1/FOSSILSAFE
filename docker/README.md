@@ -1,0 +1,43 @@
+# Running FossilSafe in Docker (e.g. TrueNAS SCALE)
+
+The image runs systemd as PID 1, with FossilSafe's own installer applied at
+build time (LTFS built from source, nginx, sudoers, systemd unit). Per-instance
+secrets (API key, TLS certificate, credential key, database) are created on
+first start on the `/data` volume and are never baked into the image.
+
+## Build
+
+```bash
+sudo docker build -t fossilsafe:fork \
+  https://github.com/giessmann1/FOSSILSAFE.git#hp-drive-docker
+```
+
+The build needs internet access (Debian packages, npm packages, LTFS source)
+and takes roughly 15-30 minutes on a small CPU.
+
+## Run
+
+Use `docker/compose.truenas.yaml` with TrueNAS "Install via YAML", or
+`docker compose -f docker/compose.truenas.yaml up -d` elsewhere. Adjust the
+paths, `FOSSILSAFE_ALLOWED_ORIGINS` and `FOSSILSAFE_DOMAIN` to your setup.
+
+| Container path | Purpose |
+|---|---|
+| `/source` | Data to back up. Mount read-only. |
+| `/data` | `etc/` (config.json, certs) and `lib/` (catalog DB, keys, state). Persistent. |
+| `/staging` | Restore destination. |
+
+Show the API key:
+
+```bash
+C=$(sudo docker ps -q --filter name=fossilsafe)
+sudo docker exec $C python3 -c 'import json;print(json.load(open("/etc/fossilsafe/config.json"))["api_key"])'
+```
+
+## Container-specific behaviour
+
+- The service runs as **root inside the container** so it can read sources that
+  are root-only on the host. Keep `/source` read-only.
+- `privileged: true` is required for systemd, FUSE (LTFS) and SCSI generic
+  access to the tape drive.
+- Existing `/data` content (for example from a manual install) is reused as is.

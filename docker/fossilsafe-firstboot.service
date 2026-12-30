@@ -1,0 +1,13 @@
+[Unit]
+Description=FossilSafe container first-boot preparation (config, certificates, persistent paths)
+DefaultDependencies=no
+After=local-fs.target
+Before=fossilsafe.service nginx.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fossilsafe-firstboot
+
+[Install]
+WantedBy=multi-user.target

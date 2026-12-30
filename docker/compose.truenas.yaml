@@ -1,0 +1,26 @@
+# TrueNAS "Install via YAML" (Apps -> Discover Apps -> Custom App)
+# Build the image first in the TrueNAS shell, see docker/README.md.
+services:
+  fossilsafe:
+    image: fossilsafe:fork
+    pull_policy: never
+    hostname: fossilsafe
+    privileged: true          # systemd + FUSE (LTFS) + SCSI tape access
+    cgroup: private
+    tmpfs:
+      - /run
+      - /run/lock
+    environment:
+      # Browser origin(s) you open the UI with, comma-separated
+      FOSSILSAFE_ALLOWED_ORIGINS: "https://backupserver.locally:8443"
+      # Name written into the self-signed certificate on first start
+      FOSSILSAFE_DOMAIN: "backupserver.locally"
+    ports:
+      - "8443:443"
+    volumes:
+      - /mnt/Backup:/source:ro                              # data to back up, read-only
+      - /mnt/Applications/fossilsafe/data:/data             # config, catalog DB, keys, certs
+      - /mnt/Applications/fossilsafe/staging:/staging       # restore target
+    stop_signal: SIGRTMIN+3
+    stop_grace_period: 60s
+    restart: unless-stopped
