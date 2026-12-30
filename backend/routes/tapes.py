@@ -1478,6 +1478,24 @@ def delete_tape_from_library(barcode):
             pass
     try:
         removed = conn.execute("SELECT COUNT(*) FROM archived_files WHERE tape_barcode = ?", (barcode,)).fetchone()[0]
+        bytes_on_tape = conn.execute("SELECT COALESCE(SUM(file_size), 0) FROM archived_files WHERE tape_barcode = ?",
+                                     (barcode,)).fetchone()[0]
+        source_names = []
+        try:
+            for src in (db.list_sources() or []):
+                root = (src.get('source_path') or '').rstrip('/')
+                if root and conn.execute("SELECT 1 FROM archived_files WHERE tape_barcode = ? AND file_path LIKE ? LIMIT 1",
+                                         (barcode, root + '/%')).fetchone():
+                    source_names.append(src.get('display_name') or src.get('id'))
+        except Exception:
+            pass
+        serial_row = conn.execute("SELECT value FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",)).fetchone()
+        retired_info = json.dumps({
+            'deleted_at': datetime.now(timezone.utc).isoformat(),
+            'files': int(removed), 'bytes': int(bytes_on_tape or 0),
+            'sources': source_names, 'serial': serial_row[0] if serial_row else None,
+            'generation': (tape or {}).get('generation'),
+        })
         conn.execute("DELETE FROM archived_files WHERE tape_barcode = ?", (barcode,))
         conn.execute("DELETE FROM tapes WHERE barcode = ?", (barcode,))
         conn.execute("DELETE FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",))
@@ -1487,7 +1505,7 @@ def delete_tape_from_library(barcode):
                 conn.execute("UPDATE jobs SET tapes = ? WHERE id = ?", (json.dumps(remaining), job_id))
         else:
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                         (f"retired_tape.{barcode}", datetime.now(timezone.utc).isoformat()))
+                         (f"retired_tape.{barcode}", retired_info))
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -1616,8 +1634,19 @@ def list_reserved_tape_names():
         return error_response("Database unavailable", status_code=503)
     rows = db._get_conn().execute(
         "SELECT key, value FROM settings WHERE key LIKE 'retired_tape.%' ORDER BY key").fetchall()
-    return success_response(data={'reserved': [
-        {'barcode': r[0][len('retired_tape.'):], 'deleted_at': r[1]} for r in rows]})
+    out = []
+    for key, value in rows:
+        info = {}
+        try:
+            parsed = json.loads(value)
+            info = parsed if isinstance(parsed, dict) else {'deleted_at': str(parsed)}
+        except (TypeError, ValueError):
+            info = {'deleted_at': value}  # older entries stored only the timestamp
+        out.append({'barcode': key[len('retired_tape.'):], 'deleted_at': info.get('deleted_at'),
+                    'files': info.get('files'), 'bytes': info.get('bytes'),
+                    'sources': info.get('sources') or [], 'serial': info.get('serial'),
+                    'generation': info.get('generation')})
+    return success_response(data={'reserved': out})
 
 
 @tapes_bp.route('/api/tape-naming/reserved/<barcode>', methods=['DELETE'])

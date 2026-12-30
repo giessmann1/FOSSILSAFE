@@ -11,6 +11,7 @@ import { ContextPanel } from "@/components/ContextPanel"
 import RestoreWizard from "@/components/RestoreWizard"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
 import DriveStatusBanner from "@/components/DriveStatusBanner"
+import DeletedTapesList from "@/components/DeletedTapesList"
 import PromptModal from "@/components/ui/PromptModal"
 import { AppIcon } from "@/components/ui/AppIcon"
 import { useToast } from "@/contexts/toastStore"
@@ -438,6 +439,12 @@ export default function TapesPage() {
         return (
             <div className="space-y-6">
                 <DriveStatusBanner onRegistered={() => void handleRefreshInventory()} />
+                <details className="rounded border border-[#27272a] bg-[#121214]">
+                    <summary className="cursor-pointer px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-[#a1a1aa]">
+                        Deleted tapes (still on shelf)
+                    </summary>
+                    <DeletedTapesList />
+                </details>
                 <EmptyState
                     icon={Inbox}
                     title="No Tapes in Library"
@@ -576,6 +583,7 @@ export default function TapesPage() {
                             <option value="all">All Statuses</option>
                             <option value="online">Online</option>
                             <option value="offline">Offline</option>
+                            <option value="deleted">Deleted (still on shelf)</option>
                         </select>
                         <select
                             value={mediaTypeFilter}
@@ -605,6 +613,9 @@ export default function TapesPage() {
                 </div>
 
                 {/* Table Area */}
+                {statusFilter === 'deleted' ? (
+                    <DeletedTapesList />
+                ) : (
                 <div className="flex-1 overflow-auto bg-[#09090b] custom-scrollbar">
                     <table className="w-full text-left text-xs border-collapse">
                         <thead className="sticky top-0 z-10 bg-[#18181b] border-b border-[#27272a] text-[10px] font-bold uppercase tracking-[0.15em] text-[#a1a1aa]">
@@ -764,6 +775,7 @@ export default function TapesPage() {
                         </div>
                     )}
                 </div>
+                )}
             </div>
 
             {/* Right Slide-out Panel (ContextPanel) */}

@@ -193,6 +193,16 @@ export interface ScheduleRecord {
     confirm_archive_delete?: boolean
 }
 
+export interface DeletedTape {
+    barcode: string
+    deleted_at: string | null
+    files?: number | null
+    bytes?: number | null
+    sources?: string[]
+    serial?: string | null
+    generation?: string | null
+}
+
 export interface TapeNaming {
     prefix: string
     digits: number
@@ -1189,7 +1199,7 @@ export class ApiClient {
     }
 
     async getReservedTapeNames() {
-        return this.request<{ reserved: Array<{ barcode: string; deleted_at: string }> }>('/api/tape-naming/reserved')
+        return this.request<{ reserved: DeletedTape[] }>('/api/tape-naming/reserved')
     }
 
     async releaseReservedTapeName(barcode: string) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { api, TapeNaming } from "@/lib/api"
+import { api, DeletedTape, TapeNaming } from "@/lib/api"
 import TapeStockEditor from "@/components/TapeStockEditor"
 
 const GENERATION_LABELS: Record<string, string> = {
@@ -17,7 +17,7 @@ export default function TapeNamingSettings() {
     const [preview, setPreview] = useState<string[]>([])
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
-    const [reserved, setReserved] = useState<Array<{ barcode: string; deleted_at: string }>>([])
+    const [reserved, setReserved] = useState<DeletedTape[]>([])
     const [stock, setStock] = useState(0)
 
     const load = useCallback(async () => {
