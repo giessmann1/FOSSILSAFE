@@ -595,9 +595,94 @@ class TapeLibraryController:
         """
         Set the barcode/name of manually inserted tape (drive-only mode).
         This should be called after the user physically inserts a tape.
+
+        The cartridge's MAM medium serial number is bound to the name on first
+        registration. Registering a name on a cartridge whose serial belongs to a
+        different name (or a name on a different cartridge) raises ValueError.
         """
+        serial = self.get_cartridge_serial(0)
+        if serial and self.db is not None:
+            known_name = self._name_for_serial(serial)
+            if known_name and known_name != barcode:
+                raise ValueError(
+                    f"The cartridge in the drive is already registered as {known_name} "
+                    f"(serial {serial}); it cannot be registered as {barcode}"
+                )
+            known_serial = self._serial_for_name(barcode)
+            if known_serial and known_serial != serial:
+                raise ValueError(
+                    f"{barcode} belongs to cartridge serial {known_serial}, but the cartridge "
+                    f"in the drive has serial {serial}. Insert {barcode} or use another name."
+                )
+            if not known_serial:
+                try:
+                    self.db.set_setting(f"cartridge_serial.{barcode}", serial)
+                except Exception as e:
+                    logger.warning(f"Could not store cartridge serial for {barcode}: {e}")
         self.manual_tape_barcode = barcode
         self._set_mounted_tape(0, barcode)
+
+    # -- Cartridge identity (drive-only mode) -------------------------------
+
+    def get_cartridge_serial(self, drive: int = 0) -> Optional[str]:
+        """Return the cartridge's MAM medium serial number, or None if unavailable."""
+        target_sg = self._get_device_sg(drive) or self._get_device(drive)
+        if not target_sg:
+            return None
+        try:
+            res = self.command_runner.run(
+                ['sudo', '-n', 'sg_read_attr', target_sg],
+                name="sg_read_attr",
+                allow_retry=False,
+                timeout=15,
+            )
+        except Exception:
+            return None
+        if res.returncode != 0 or not res.stdout:
+            return None
+        match = re.search(r'Medium serial number:\s*(\S+)', res.stdout, re.I)
+        return match.group(1).strip() if match else None
+
+    def _serial_for_name(self, barcode: str) -> Optional[str]:
+        if self.db is None:
+            return None
+        try:
+            value = self.db.get_setting(f"cartridge_serial.{barcode}")
+        except Exception:
+            return None
+        return str(value).strip() if value else None
+
+    def _name_for_serial(self, serial: str) -> Optional[str]:
+        if self.db is None or not serial:
+            return None
+        try:
+            settings = self.db.get_settings() or {}
+        except Exception:
+            return None
+        for key, value in settings.items():
+            if key.startswith("cartridge_serial.") and str(value).strip() == serial:
+                return key[len("cartridge_serial."):]
+        return None
+
+    def identify_inserted_tape(self, drive: int = 0) -> Optional[str]:
+        """Drive-only: return the registered name of the cartridge in the drive.
+
+        Uses the in-memory registration if present; otherwise looks the cartridge's
+        MAM serial up among previously registered cartridges and restores the
+        registration (e.g. after a service restart or re-insertion).
+        """
+        current = self.manual_tape_barcode or self._get_mounted_tape(drive)
+        if current:
+            return current
+        if not self.drive_only_mode:
+            return None
+        serial = self.get_cartridge_serial(drive)
+        name = self._name_for_serial(serial) if serial else None
+        if name:
+            self._log_event("info", f"Recognised cartridge {name} by serial {serial}")
+            self.manual_tape_barcode = name
+            self._set_mounted_tape(drive, name)
+        return name
 
     def _set_mounted_tape(self, drive: int, barcode: Optional[str]):
         """Track mounted tape per drive."""
@@ -1415,6 +1500,12 @@ class TapeLibraryController:
                 if not self.ensure_medium_loaded(drive):
                     raise TapeLoadError(f"No usable cartridge in drive: insert {barcode}")
 
+            serial = self.get_cartridge_serial(drive)
+            known_name = self._name_for_serial(serial) if serial else None
+            if known_name and known_name != barcode:
+                raise TapeLoadError(
+                    f"Wrong cartridge: drive holds {known_name} (serial {serial}), insert {barcode}"
+                )
             detected_barcode = self._get_drive_barcode(self._get_device(drive))
 
             if detected_barcode:

@@ -1,0 +1,75 @@
+from types import SimpleNamespace
+
+import pytest
+
+from backend.tape_controller import TapeLibraryController as TapeController
+
+
+class _DB:
+    def __init__(self):
+        self.settings = {}
+
+    def get_setting(self, key, default=None):
+        return self.settings.get(key, default)
+
+    def set_setting(self, key, value):
+        self.settings[key] = value
+
+    def get_settings(self):
+        return dict(self.settings)
+
+
+class _Runner:
+    def __init__(self, serial):
+        self.serial = serial
+
+    def run(self, cmd, **kw):
+        if self.serial is None:
+            return SimpleNamespace(returncode=1, stdout="", stderr="not ready")
+        return SimpleNamespace(returncode=0, stdout=f"Medium serial number: {self.serial}\n", stderr="")
+
+
+def _ctl(serial):
+    c = TapeController.__new__(TapeController)
+    c.db = _DB()
+    c.command_runner = _Runner(serial)
+    c.drive_only_mode = True
+    c.manual_tape_barcode = None
+    c.mounted_tape = None
+    c.mounted_tapes = {}
+    c.drive_sg = "/dev/sg7"
+    c.device = "/dev/nst0"
+    c.drive_devices = {}
+    c._log_event = lambda *a, **k: None
+    return c
+
+
+def test_first_registration_binds_serial_and_restart_recognises_it():
+    c = _ctl("AD5DR4PNR5")
+    c.set_manual_tape("FS0001L5")
+    assert c.db.settings["cartridge_serial.FS0001L5"] == "AD5DR4PNR5"
+    c.manual_tape_barcode = None
+    c.mounted_tape = None
+    assert c.identify_inserted_tape(0) == "FS0001L5"
+
+
+def test_rejects_registering_known_cartridge_under_other_name():
+    c = _ctl("AD5DR4PNR5")
+    c.set_manual_tape("FS0001L5")
+    with pytest.raises(ValueError):
+        c.set_manual_tape("FS0002L5")
+
+
+def test_rejects_name_on_different_cartridge():
+    c = _ctl("AD5DR4PNR5")
+    c.set_manual_tape("FS0001L5")
+    c.command_runner = _Runner("OTHER123")
+    with pytest.raises(ValueError):
+        c.set_manual_tape("FS0001L5")
+
+
+def test_unknown_or_unreadable_cartridge_is_not_identified():
+    c = _ctl(None)
+    assert c.identify_inserted_tape(0) is None
+    c.set_manual_tape("FS0003L5")  # still allowed without MAM
+    assert c.manual_tape_barcode == "FS0003L5"

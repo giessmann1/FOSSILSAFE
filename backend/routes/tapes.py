@@ -248,7 +248,9 @@ def get_drive_only_status():
         drive_only = tape_controller.is_drive_only()
         return success_response(data={
             'drive_only': drive_only,
-            'mounted_tape': getattr(tape_controller, 'mounted_tape', None),
+            'mounted_tape': (tape_controller.identify_inserted_tape(0)
+                             if drive_only and hasattr(tape_controller, 'identify_inserted_tape')
+                             else getattr(tape_controller, 'mounted_tape', None)),
             'drive_device': getattr(tape_controller, 'device', None)
         })
     except Exception as e:
@@ -276,7 +278,10 @@ def confirm_tape_inserted():
         if not tape_controller.is_drive_only():
             return error_response('This endpoint is only for drive-only mode', status_code=400)
         
-        tape_controller.set_manual_tape(barcode)
+        try:
+            tape_controller.set_manual_tape(barcode)
+        except ValueError as identity_error:
+            return error_response(str(identity_error), status_code=409)
         
         existing = db.get_tape(barcode)
         if not existing:

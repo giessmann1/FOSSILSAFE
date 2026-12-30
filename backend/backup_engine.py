@@ -249,6 +249,11 @@ class BackupEngine:
         """
         def registered() -> bool:
             current = getattr(controller, 'manual_tape_barcode', None)
+            if not current and hasattr(controller, 'identify_inserted_tape'):
+                try:
+                    current = controller.identify_inserted_tape(drive)
+                except Exception:
+                    current = None
             if not current and hasattr(controller, '_get_mounted_tape'):
                 try:
                     current = controller._get_mounted_tape(drive)
