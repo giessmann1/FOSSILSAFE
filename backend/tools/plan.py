@@ -186,9 +186,21 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
 
         files = walk_source(source, exact=exact, progress=progress)
 
+        no_copies_left = False
+        if manifest is not None and not copy_health.usable_paths(conn, source):
+            # Every tape with this source's files was deleted: the old snapshot
+            # describes nothing that still exists, so this is a first backup.
+            manifest = None
+            no_copies_left = True
+
         if mode == "full" or manifest is None:
             plan = {"to_backup": files, "skipped": []}
-            basis = "full (no previous snapshot)" if mode == "incremental" else "full"
+            if mode != "incremental":
+                basis = "full"
+            elif no_copies_left:
+                basis = "full (no copies of this source on any tape)"
+            else:
+                basis = "full (no previous snapshot)"
         elif exact:
             last = {e.get("path"): e.get("checksum") for e in manifest.get("files", []) if e.get("path")}
             catalog = copy_health.usable_checksum_catalog(conn)

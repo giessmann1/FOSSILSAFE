@@ -45,3 +45,36 @@ def test_next_free_names_skips_registered_and_claimed_tapes():
         "insert into jobs values ('completed', '[\"FS0003L5\"]');"
     )
     assert next_free_names(conn, "FS", "L5", 2) == ["FS0003L5", "FS0004L5"]
+
+
+def test_plan_ignores_snapshot_when_all_tapes_were_deleted(tmp_path, monkeypatch):
+    import json, os, sqlite3
+    from backend.tools import plan as plan_tool
+    from backend.backup_engine import compute_backup_set_id
+
+    src = tmp_path / "Books"
+    src.mkdir()
+    (src / "a.epub").write_bytes(b"x" * 10)
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr(plan_tool, "get_data_dir", lambda: str(data))
+    manifest = data / "m.json"
+    st = os.stat(src / "a.epub")
+    manifest.write_text(json.dumps({"job_id": 1, "files": [
+        {"path": "a.epub", "size": 10, "mtime": st.st_mtime, "checksum": "abc"}]}))
+    c = sqlite3.connect(data / "lto_backup.db")
+    c.executescript(
+        "create table backup_snapshots(id integer primary key, backup_set_id text, manifest_path text, created_at text);"
+        "create table archived_files(file_path text, file_size integer, checksum text, tape_barcode text);"
+        "create table tapes(barcode text, status text, used_bytes integer);"
+        "create table settings(key text primary key, value text);"
+        "create table jobs(status text, tapes text);"
+    )
+    c.execute("insert into backup_snapshots values (1, ?, ?, '2026-01-01')",
+              (compute_backup_set_id([str(src)]), str(manifest)))
+    c.commit()
+    c.close()
+
+    result = plan_tool.run_plan(str(src), mode="incremental")
+    assert result["files_missing_on_tape"] == 0
+    assert "no copies" in result["basis"]

@@ -2411,8 +2411,17 @@ class BackupEngine:
             plan = None
             if backup_mode == 'incremental':
                 last_snapshot = self._load_last_snapshot(backup_set_id)
+                from backend.utils import copy_health
+                no_copies_left = False
                 if last_snapshot:
-                    from backend.utils import copy_health
+                    catalog_index = copy_health.usable_checksum_catalog(self.db._get_conn())
+                    if not any(cs in catalog_index for cs in last_snapshot.values() if cs):
+                        # All tapes holding this source were deleted: start over.
+                        last_snapshot = {}
+                        no_copies_left = True
+                        self.db.add_job_log(job_id, "info",
+                                            "No copies of this source are on any tape; running a full backup")
+                if last_snapshot:
                     conn = self.db._get_conn()
                     catalog_index = copy_health.usable_checksum_catalog(conn)
                     bad_tapes = copy_health.unusable_tapes(conn)
@@ -2425,7 +2434,7 @@ class BackupEngine:
                         self.db.add_job_log(job_id, "warning",
                                             f"{missing} unchanged file(s) have no copy on tape any more "
                                             f"(their tape was deleted from the library); writing them again")
-                else:
+                elif not no_copies_left:
                     self.db.add_job_log(
                         job_id,
                         "warning",
