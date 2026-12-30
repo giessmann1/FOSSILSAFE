@@ -770,7 +770,16 @@ export default function RestorePage() {
                                 type="button"
                                 onClick={async () => {
                                     if (tapeLoadRequest?.restoreId && tapeLoadRequest.barcode) {
-                                        await api.confirmTape(tapeLoadRequest.restoreId, tapeLoadRequest.barcode);
+                                        try {
+                                            const res = await api.confirmTape(tapeLoadRequest.restoreId, tapeLoadRequest.barcode);
+                                            if (res && res.success === false) {
+                                                window.alert(res.error || 'Tape confirmation failed');
+                                                return;
+                                            }
+                                        } catch (e: unknown) {
+                                            window.alert(e instanceof Error ? e.message : 'Tape confirmation failed');
+                                            return;
+                                        }
                                     }
                                     setShowModal(false);
                                 }}

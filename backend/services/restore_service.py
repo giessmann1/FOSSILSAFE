@@ -146,15 +146,28 @@ class RestoreService:
         if not ok:
             return False, err
         if self.advanced_restore_engine:
+            drive_only = bool(getattr(self.tape_controller, 'drive_only_mode', False))
+            if drive_only and hasattr(self.tape_controller, 'set_manual_tape'):
+                # Confirming in drive-only mode is the operator saying "this cartridge is
+                # now in the drive": register it so the restore's wait loop can load it.
+                try:
+                    if hasattr(self.tape_controller, 'ensure_medium_loaded'):
+                        self.tape_controller.ensure_medium_loaded(0)
+                    self.tape_controller.set_manual_tape(barcode)
+                except ValueError as identity_error:
+                    return False, str(identity_error)
+                except Exception:
+                    pass
             try:
-                if getattr(self.tape_controller, 'drive_only_mode', False) and hasattr(self.tape_controller, 'ensure_medium_loaded'):
-                    self.tape_controller.ensure_medium_loaded(0)
                 self.tape_controller.load_tape(barcode)
             except Exception:
                 pass
+            waiting_for = self.advanced_restore_engine.active_prompts.get(restore_id)
+            if waiting_for is None:
+                return True, f"Tape {barcode} registered; restore {restore_id} is not waiting for a tape"
             confirmed = self.advanced_restore_engine.confirm_tape_ready(restore_id, barcode)
             if not confirmed:
-                return False, "Tape confirmation failed"
+                return False, f"Restore {restore_id} is waiting for {waiting_for}, not {barcode}"
         
         return True, f"Tape {barcode} confirmed for restore {restore_id}"
 

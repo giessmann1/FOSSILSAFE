@@ -1516,6 +1516,11 @@ class TapeLibraryController:
             else:
                 self._log_event("warning", "MAM barcode unavailable on present online medium; deferring verification to LTFS mount")
 
+            if serial and not known_name and self.db is not None and not self._serial_for_name(barcode):
+                try:
+                    self.db.set_setting(f"cartridge_serial.{barcode}", serial)
+                except Exception as e:
+                    logger.warning(f"Could not store cartridge serial for {barcode}: {e}")
             self.manual_tape_barcode = barcode
             self._set_mounted_tape(drive, barcode)
             if hasattr(self, '_release_verified_at'):

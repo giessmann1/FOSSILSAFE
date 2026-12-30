@@ -41,6 +41,7 @@ export interface Job {
     buffer_health?: number // 0.0 to 1.0
     tape_barcode?: string
     preflight_passed?: boolean
+    backup_mode?: 'full' | 'incremental'
     pre_job_hook?: string
     post_job_hook?: string
     error?: string

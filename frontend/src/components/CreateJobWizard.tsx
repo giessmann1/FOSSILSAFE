@@ -106,6 +106,8 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
     const [sources, setSources] = useState<SourceItem[]>([])
     const [selectedTape, setSelectedTape] = useState('')
     const [compression, setCompression] = useState(true)
+    const [backupMode, setBackupMode] = useState<'full' | 'incremental'>('incremental')
+    const [additionalTapes, setAdditionalTapes] = useState('')
     const [encryption, setEncryption] = useState<'none' | 'software' | 'hardware'>('none')
     const [encryptionPassword, setEncryptionPassword] = useState('')
     const [isLoading, setIsLoading] = useState(false)
@@ -492,7 +494,8 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
                     name: `${jobType}_${Date.now()}`,
                     source_id: selectedSourceId ? String(selectedSourceId) : '',
                     source_path: sourcePath || undefined,
-                    tapes: [selectedTape],
+                    tapes: [selectedTape, ...additionalTapes.split(/[\s,]+/).map(t => t.trim().toUpperCase()).filter(t => t && t !== selectedTape)],
+                    backup_mode: jobType === 'backup' ? backupMode : undefined,
                     compression: compression ? 'zstd' : 'none',
                     encryption: encryption,
                     encryption_password: encryptionPassword,
@@ -886,6 +889,23 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
                                         className="h-[320px]"
                                     />
 
+                                    {/* Additional tapes for multi-tape (spanning) backups */}
+                                    <div className="space-y-1 pt-2">
+                                        <label className="text-[9px] font-bold text-[#a1a1aa] uppercase tracking-widest px-1">
+                                            Further tapes, in write order (optional)
+                                        </label>
+                                        <input
+                                            className="h-9 w-full rounded-md border border-[#27272a] bg-[#18181b] px-3 text-xs text-white placeholder-[#71717a] focus:border-primary outline-none uppercase font-mono"
+                                            placeholder="FS0002L5, FS0003L5"
+                                            type="text"
+                                            value={additionalTapes}
+                                            onChange={(e) => setAdditionalTapes(e.target.value.toUpperCase())}
+                                        />
+                                        <p className="text-[10px] text-[#71717a] px-1">
+                                            When a tape is full the job waits until you insert and load the next one.
+                                        </p>
+                                    </div>
+
                                     {/* Real-time Capacity Feedback */}
                                     {(estimatedSize !== null && selectedTape) && (
                                         <div className={cn(
@@ -1125,6 +1145,27 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
                             {/* Advanced Options (Backup/Archive only) */}
                             {(jobType === 'backup' || jobType === 'archive') && (
                             <>
+                            {jobType === 'backup' && (
+                            <div className="space-y-2">
+                                <div className="text-[10px] font-bold text-[#a1a1aa] uppercase tracking-wider px-1">Backup Mode</div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {([
+                                        { id: 'incremental', label: 'Incremental (new & changed files)' },
+                                        { id: 'full', label: 'Full (all files)' }
+                                    ] as const).map((m) => (
+                                        <button
+                                            key={m.id}
+                                            type="button"
+                                            onClick={() => setBackupMode(m.id)}
+                                            className={cn(
+                                                "p-2 rounded border text-[10px] font-bold uppercase tracking-wider transition-all",
+                                                backupMode === m.id ? "bg-primary/10 border-primary/40 text-primary" : "bg-black/40 border-[#27272a] text-[#a1a1aa]"
+                                            )}
+                                        >{m.label}</button>
+                                    ))}
+                                </div>
+                            </div>
+                            )}
                             <div className="grid grid-cols-2 gap-4">
                                 <div className={cn(
                                     "flex items-center justify-between p-3 rounded border transition-all",
