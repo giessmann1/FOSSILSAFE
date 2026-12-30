@@ -60,3 +60,17 @@ inserted and registered:
 curl -s -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"barcode":"FS0002L5"}' http://127.0.0.1:5000/api/drive-only/insert-tape
 ```
+
+## Planning a backup (how many tapes?)
+
+```bash
+C=$(sudo docker ps -q --filter name=fossilsafe)
+sudo docker exec $C fossilsafe-plan /source                     # fast: size + mtime
+sudo docker exec $C fossilsafe-plan /source --start-tape FS0001L5   # append to a tape
+sudo docker exec $C fossilsafe-plan /source --exact             # SHA-256, fills the cache
+```
+
+The path must match the FossilSafe source path exactly (it identifies the
+backup set). Output lists the data to write, the number of tapes and the next
+free tape names (`FS0002L5`, ...). `--exact` hashes files like a real job and
+stores the checksums in the cache, so the following backup scan is fast.

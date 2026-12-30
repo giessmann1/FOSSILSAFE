@@ -58,6 +58,10 @@ COPY docker/fossilsafe-firstboot.service /etc/systemd/system/fossilsafe-firstboo
 COPY docker/fossilsafe-container.conf /etc/systemd/system/fossilsafe.service.d/10-container.conf
 COPY docker/nginx-container.conf /etc/systemd/system/nginx.service.d/10-container.conf
 
+# Command-line planning tool: fossilsafe-plan /source/<path>
+RUN printf '#!/bin/sh\ncd /opt/fossilsafe && exec /opt/fossilsafe/venv/bin/python -m backend.tools.plan "$@"\n' \
+      > /usr/local/bin/fossilsafe-plan && chmod 0755 /usr/local/bin/fossilsafe-plan
+
 RUN chmod 0755 /usr/local/sbin/fossilsafe-firstboot \
  && systemctl enable fossilsafe-firstboot.service fossilsafe.service nginx.service \
  && systemctl mask getty.target systemd-udevd.service systemd-udevd-kernel.socket \

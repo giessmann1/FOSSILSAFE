@@ -1,0 +1,260 @@
+"""Plan a backup before running it: how much data, how many tapes, which tape names.
+
+Run inside the FossilSafe container:
+
+    fossilsafe-plan /source/Media/Books
+    fossilsafe-plan /source --exact --start-tape FS0001L5
+
+Modes
+-----
+fast (default)
+    Compares path, size and mtime with the last snapshot of the same source.
+    Reads no file contents, so it is quick even for many terabytes. Files that
+    changed without a size or mtime change are not detected.
+--exact
+    Uses SHA-256 exactly like an incremental backup job (with the persistent
+    checksum cache, so files hashed once are not hashed again). The cache it
+    fills is reused by the next backup, which makes that scan fast.
+
+The database is opened read-only; nothing in FossilSafe is changed except the
+checksum cache in --exact mode.
+"""
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+from typing import Dict, List, Optional
+
+from backend.backup_engine import compute_backup_set_id, compute_incremental_plan
+from backend.config_store import get_data_dir
+from backend.utils.checksum_cache import ChecksumCache
+from backend.utils.validation import infer_lto_generation
+
+# Usable LTFS capacity is a little below the native capacity (index partition,
+# catalog reserve). Default: 95 % of native.
+DEFAULT_USABLE_FRACTION = 0.95
+
+
+def _connect_ro(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1000 or unit == "TB":
+            return f"{n:,.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1000.0
+    return f"{n:.1f} TB"
+
+
+def load_last_manifest(conn: sqlite3.Connection, backup_set_id: str) -> Optional[Dict]:
+    row = conn.execute(
+        "SELECT manifest_path FROM backup_snapshots WHERE backup_set_id = ? "
+        "ORDER BY created_at DESC, id DESC LIMIT 1",
+        (backup_set_id,),
+    ).fetchone()
+    if not row or not row["manifest_path"] or not os.path.exists(row["manifest_path"]):
+        return None
+    with open(row["manifest_path"]) as fh:
+        return json.load(fh)
+
+
+def walk_source(source: str, exact: bool, progress: bool = True) -> List[Dict]:
+    files: List[Dict] = []
+    cache = ChecksumCache(os.path.join(get_data_dir(), "checksum_cache.db")).__enter__() if exact else None
+    hasher = None
+    if exact:
+        import hashlib
+
+        def hasher(path: str) -> str:
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(8 * 1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+    try:
+        for root, _dirs, names in os.walk(source):
+            for name in names:
+                full = os.path.join(root, name)
+                try:
+                    st = os.stat(full)
+                except OSError:
+                    continue
+                entry = {
+                    "path": os.path.relpath(full, source).replace("\\", "/"),
+                    "size": st.st_size,
+                    "mtime": st.st_mtime,
+                }
+                if cache is not None:
+                    entry["checksum"], _hit = cache.get_or_compute(full, st, hasher)
+                files.append(entry)
+                if progress and len(files) % 5000 == 0:
+                    print(f"  scanned {len(files):,} files...", file=sys.stderr)
+    finally:
+        if cache is not None:
+            print(f"  checksum cache: {cache.hits:,} reused, {cache.misses:,} hashed "
+                  f"({_human(cache.hashed_bytes)} read)", file=sys.stderr)
+            cache.__exit__(None, None, None)
+    return files
+
+
+def fast_plan(files: List[Dict], manifest: Optional[Dict]) -> Dict:
+    previous = {}
+    for e in (manifest or {}).get("files", []) or []:
+        if e.get("path"):
+            previous[e["path"]] = e
+    to_backup, skipped = [], []
+    for e in files:
+        prev = previous.get(e["path"])
+        if prev is None:
+            to_backup.append({**e, "reason": "NEW"})
+            continue
+        same_size = int(prev.get("size") or 0) == int(e["size"])
+        prev_mtime = prev.get("mtime")
+        same_mtime = prev_mtime is None or abs(float(prev_mtime) - float(e["mtime"])) < 0.01
+        if same_size and same_mtime:
+            skipped.append({**e, "reason": "SKIPPED_UNCHANGED"})
+        else:
+            to_backup.append({**e, "reason": "CHANGED"})
+    return {"to_backup": to_backup, "skipped": skipped}
+
+
+def pack_tapes(sizes: List[int], first_capacity: Optional[int], capacity: int) -> Dict:
+    """Simulate the engine: fill tapes in order; a file that does not fit moves to the next tape."""
+    tapes: List[int] = []
+    remaining = first_capacity if first_capacity is not None else capacity
+    used = 0
+    too_large = 0
+    for size in sizes:
+        if size > capacity:
+            too_large += 1
+            continue
+        if size > remaining - used:
+            tapes.append(used)
+            remaining, used = capacity, 0
+        used += size
+    if used or not tapes:
+        tapes.append(used)
+    return {"tape_bytes": tapes, "too_large": too_large}
+
+
+def next_free_names(conn: sqlite3.Connection, prefix: str, suffix: str, count: int, digits: int = 4) -> List[str]:
+    pattern = re.compile(rf"^{re.escape(prefix)}(\d{{{digits}}}){re.escape(suffix)}$")
+    used = set()
+    for row in conn.execute("SELECT barcode FROM tapes"):
+        m = pattern.match(row["barcode"] or "")
+        if m:
+            used.add(int(m.group(1)))
+    names, n = [], 1
+    while len(names) < count:
+        if n not in used:
+            names.append(f"{prefix}{n:0{digits}d}{suffix}")
+        n += 1
+    return names
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="fossilsafe-plan", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("source", help="Source path exactly as configured in FossilSafe, e.g. /source/Media/Books")
+    ap.add_argument("--mode", choices=["incremental", "full"], default="incremental")
+    ap.add_argument("--exact", action="store_true", help="use SHA-256 like a real job (fills the checksum cache)")
+    ap.add_argument("--start-tape", help="first tape to append to (uses its remaining space)")
+    ap.add_argument("--generation", default="L5", help="LTO barcode suffix for new tapes (default L5)")
+    ap.add_argument("--prefix", default="FS", help="tape name prefix for suggestions (default FS)")
+    ap.add_argument("--usable", type=float, default=DEFAULT_USABLE_FRACTION,
+                    help="usable fraction of native capacity (default 0.95)")
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    args = ap.parse_args(argv)
+
+    source = args.source.rstrip("/") or "/"
+    if not os.path.isdir(source):
+        print(f"Source path not found: {source}", file=sys.stderr)
+        return 2
+
+    db_path = os.path.join(get_data_dir(), "lto_backup.db")
+    conn = _connect_ro(db_path)
+    backup_set_id = compute_backup_set_id([source])
+    manifest = load_last_manifest(conn, backup_set_id) if args.mode == "incremental" else None
+
+    print(f"Scanning {source} ({'exact' if args.exact else 'fast'} mode)...", file=sys.stderr)
+    files = walk_source(source, exact=args.exact)
+
+    if args.mode == "full" or manifest is None:
+        plan = {"to_backup": files, "skipped": []}
+        basis = "full (no previous snapshot)" if args.mode == "incremental" else "full"
+    elif args.exact:
+        last = {e.get("path"): e.get("checksum") for e in manifest.get("files", []) if e.get("path")}
+        catalog: Dict[str, List[str]] = {}
+        for row in conn.execute("SELECT checksum, tape_barcode FROM archived_files "
+                                "WHERE checksum IS NOT NULL AND checksum != ''"):
+            catalog.setdefault(row["checksum"], []).append(row["tape_barcode"])
+        available = [r["barcode"] for r in conn.execute("SELECT barcode FROM tapes")]
+        plan = compute_incremental_plan(files, last, catalog, available)
+        basis = f"incremental vs snapshot of job {manifest.get('job_id')} (SHA-256)"
+    else:
+        plan = fast_plan(files, manifest)
+        basis = f"incremental vs snapshot of job {manifest.get('job_id')} (size + mtime)"
+
+    native = infer_lto_generation(f"X{args.generation}")[1]
+    capacity = int(native * args.usable)
+    first_capacity = None
+    if args.start_tape:
+        row = conn.execute("SELECT capacity_bytes, used_bytes FROM tapes WHERE barcode = ?",
+                           (args.start_tape,)).fetchone()
+        if row is None:
+            print(f"Unknown tape {args.start_tape}", file=sys.stderr)
+            return 2
+        cap = int((row["capacity_bytes"] or native) * args.usable)
+        first_capacity = max(0, cap - int(row["used_bytes"] or 0))
+
+    sizes = [int(e.get("size") or 0) for e in plan["to_backup"]]
+    packed = pack_tapes(sizes, first_capacity, capacity)
+    n_tapes = len(packed["tape_bytes"]) if sum(sizes) else 0
+    new_needed = n_tapes - (1 if args.start_tape and n_tapes else 0)
+    names = ([args.start_tape] if args.start_tape and n_tapes else []) + \
+        next_free_names(conn, args.prefix, args.generation.upper(), max(0, new_needed))
+
+    result = {
+        "source": source,
+        "basis": basis,
+        "files_total": len(files),
+        "bytes_total": sum(int(e["size"]) for e in files),
+        "files_to_write": len(plan["to_backup"]),
+        "bytes_to_write": sum(sizes),
+        "files_unchanged": len(plan["skipped"]),
+        "tapes_needed": n_tapes,
+        "tape_names": names,
+        "bytes_per_tape": packed["tape_bytes"] if n_tapes else [],
+        "files_too_large_for_a_tape": packed["too_large"],
+        "usable_bytes_per_tape": capacity,
+    }
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+
+    print()
+    print(f"Source:            {source}")
+    print(f"Basis:             {basis}")
+    print(f"Files in source:   {result['files_total']:,} ({_human(result['bytes_total'])})")
+    print(f"Unchanged:         {result['files_unchanged']:,}")
+    print(f"To write:          {result['files_to_write']:,} files, {_human(result['bytes_to_write'])}")
+    print(f"Usable per tape:   {_human(capacity)}")
+    if n_tapes == 0:
+        print("Tapes needed:      0 (nothing to write)")
+    else:
+        print(f"Tapes needed:      {n_tapes}")
+        for name, used in zip(names, result["bytes_per_tape"]):
+            print(f"  {name}: {_human(used)}")
+    if packed["too_large"]:
+        print(f"WARNING: {packed['too_large']} file(s) are larger than one tape and will be skipped.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
