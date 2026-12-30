@@ -42,6 +42,7 @@ def get_sources():
             plan_service = getattr(current_app, 'plan_service', None)
             if plan_service is not None:
                 s['backup_mode'] = plan_service.get_backup_mode(s.get('id', ''))
+                s['plan_interval_days'] = plan_service.get_plan_interval_days(s.get('id', ''))
         return success_response(data={'sources': sources})
     except Exception as e:
         logger.error(f"Failed to list sources: {e}")
@@ -277,14 +278,21 @@ def update_source_settings(source_id: str):
     if service is None:
         return error_response("Plan service unavailable", status_code=503)
     data = request.get_json(silent=True) or {}
-    mode = data.get('backup_mode')
-    if mode is None:
-        return error_response("backup_mode is required", status_code=400)
+    if 'backup_mode' not in data and 'plan_interval_days' not in data:
+        return error_response("backup_mode or plan_interval_days is required", status_code=400)
     try:
-        service.set_backup_mode(source_id, mode)
+        if 'backup_mode' in data:
+            service.set_backup_mode(source_id, data.get('backup_mode'))
+        if 'plan_interval_days' in data:
+            service.set_plan_interval_days(source_id, data.get('plan_interval_days'))
     except ValueError as e:
         return error_response(str(e), status_code=400)
-    return success_response(data={'source_id': source_id, 'backup_mode': mode})
+    return success_response(data={
+        'source_id': source_id,
+        'backup_mode': service.get_backup_mode(source_id),
+        'plan_interval_days': service.get_plan_interval_days(source_id),
+        'next_check_at': service.next_check_at(source_id),
+    })
 
 
 @sources_bp.route('/api/sources/<source_id>/plan', methods=['GET'])
@@ -296,6 +304,8 @@ def get_source_plan(source_id: str):
         return error_response("Plan service unavailable", status_code=503)
     plan = service.get_plan(source_id)
     return success_response(data={'plan': plan, 'backup_mode': service.get_backup_mode(source_id),
+                                  'plan_interval_days': service.get_plan_interval_days(source_id),
+                                  'next_check_at': service.next_check_at(source_id),
                                   'suggested_start_tape': service.suggest_start_tape(source_id)})
 
 

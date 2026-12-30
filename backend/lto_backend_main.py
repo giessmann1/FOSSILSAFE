@@ -5022,6 +5022,8 @@ def initialize_app(config=None):
     try:
         from backend.services.plan_service import PlanService
         app.plan_service = PlanService(app.db, app.source_manager) if getattr(app, 'db', None) is not None else None
+        if app.plan_service is not None and os.environ.get('FOSSILSAFE_DISABLE_PLAN_SCHEDULER') != '1':
+            app.plan_service.start_scheduler()
     except Exception as plan_err:
         app.plan_service = None
         logging.getLogger(__name__).warning(f"Plan service unavailable: {plan_err}")
@@ -5185,6 +5187,8 @@ def _initialize_dependent_services(tape_ctrl):
     try:
         from backend.services.plan_service import PlanService
         app.plan_service = PlanService(app.db, app.source_manager) if getattr(app, 'db', None) is not None else None
+        if app.plan_service is not None and os.environ.get('FOSSILSAFE_DISABLE_PLAN_SCHEDULER') != '1':
+            app.plan_service.start_scheduler()
     except Exception as plan_err:
         app.plan_service = None
         logging.getLogger(__name__).warning(f"Plan service unavailable: {plan_err}")

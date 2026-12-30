@@ -88,8 +88,16 @@ Settings -> Sources shows a **Backup** column for each local source:
   still has room, then the next free names (FS0002L5, ...).
 - **Back up now**: runs the preflight and starts the job with exactly those
   tapes. Insert and load each tape when the job asks for it.
+- **Auto-check** (Off / Daily / Weekly / Every 2 weeks / Monthly): repeats the
+  check in the background. The result shows how much of a *new* tape the
+  changed data would fill (beyond the free space on the tape it continues on)
+  and switches to "Ready: enough for N new tape(s)" at 100 %. When a source
+  becomes ready, a `tape_ready` notification is sent to the configured
+  notification channels (once per crossing).
 
 New tapes must be LTFS-formatted before their first write, either in the Tapes
 page or automatically with `FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`.
 
-API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`.
+API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`
+(`backup_mode`, `plan_interval_days`). Disable the scheduler with
+`FOSSILSAFE_DISABLE_PLAN_SCHEDULER=1`.

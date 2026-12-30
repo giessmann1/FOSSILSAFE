@@ -86,3 +86,53 @@ def test_rejects_unknown_and_non_local_sources(env):
     db.sources["share"] = {"id": "share", "source_type": "smb", "source_path": "//x/y"}
     with pytest.raises(ValueError):
         svc.start_plan("share")
+
+
+def _wait(svc, sid):
+    for _ in range(100):
+        plan = svc.get_plan(sid)
+        if plan and plan["status"] != "running":
+            return plan
+        time.sleep(0.05)
+    return svc.get_plan(sid)
+
+
+def test_interval_setting_and_due_sources(env):
+    from datetime import datetime, timedelta, timezone
+    svc, db = env
+    db.list_sources = lambda: list(db.sources.values())
+    assert svc.due_sources() == []           # interval off
+    svc.set_plan_interval_days("movies", 7)
+    assert svc.due_sources() == ["movies"]   # never checked
+    svc.start_plan("movies")
+    _wait(svc, "movies")
+    assert svc.due_sources() == []           # just checked
+    later = datetime.now(timezone.utc) + timedelta(days=8)
+    assert svc.due_sources(now=later) == ["movies"]
+    with pytest.raises(ValueError):
+        svc.set_plan_interval_days("movies", -1)
+
+
+def test_fill_summary_and_ready_notification(env, monkeypatch):
+    from backend.services import plan_service as ps
+    svc, _db = env
+    sent = []
+    import backend.notifications.manager as nm
+    monkeypatch.setattr(nm.notification_manager, "send_notification", lambda ev, data: sent.append(ev) or [])
+    monkeypatch.setattr(ps, "TAPE_READY_FRACTION", 1e-12)  # tiny file counts as "ready"
+    svc.start_plan("movies")
+    plan = _wait(svc, "movies")
+    assert plan["fills_new_tape"] is True
+    assert plan["new_tape_bytes"] == 2000
+    assert sent == ["tape_ready"]
+    svc.start_plan("movies")            # still ready -> no second notification
+    _wait(svc, "movies")
+    assert sent == ["tape_ready"]
+
+
+def test_tape_fill_summary_excludes_start_tape():
+    from backend.services.plan_service import tape_fill_summary
+    out = tape_fill_summary({"start_tape": "FS0001L5", "bytes_per_tape": [500, 1000, 300],
+                             "usable_bytes_per_tape": 1000})
+    assert out == {"new_tape_bytes": 1300, "new_tape_fill_ratio": 1.3,
+                   "fills_new_tape": True, "full_new_tapes": 1}

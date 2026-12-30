@@ -32,6 +32,8 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
     const sourceType = String(source.source_type || source.type || '').toLowerCase()
     const plannable = sourceType === 'local'
     const [mode, setMode] = useState<Mode>(source.backup_mode || 'incremental')
+    const [intervalDays, setIntervalDays] = useState<number>(source.plan_interval_days || 0)
+    const [nextCheck, setNextCheck] = useState<string | null>(null)
     const [plan, setPlan] = useState<SourcePlan | null>(null)
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
@@ -42,6 +44,8 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
         if (res.success && res.data) {
             setPlan(res.data.plan)
             if (res.data.backup_mode) setMode(res.data.backup_mode)
+            setIntervalDays(res.data.plan_interval_days || 0)
+            setNextCheck(res.data.next_check_at || null)
         }
     }, [sourceId])
 
@@ -62,6 +66,13 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
         setMode(next)
         const res = await api.updateSourceSettings(sourceId, { backup_mode: next })
         if (!res.success) setMessage(res.error || 'Could not save backup mode')
+    }
+
+    const changeInterval = async (days: number) => {
+        setIntervalDays(days)
+        const res = await api.updateSourceSettings(sourceId, { plan_interval_days: days })
+        if (res.success && res.data) setNextCheck(res.data.next_check_at || null)
+        else setMessage(res.error || 'Could not save automatic check')
     }
 
     const check = async () => {
@@ -129,6 +140,26 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                 </button>
             </div>
 
+            <div className="flex items-center gap-2 text-[10px] text-[#a1a1aa]">
+                <span>Auto-check</span>
+                <select
+                    aria-label={`Automatic change check for ${source.name}`}
+                    value={intervalDays}
+                    onChange={(e) => void changeInterval(Number(e.target.value))}
+                    className="h-6 rounded border border-[#27272a] bg-[#18181b] px-1 text-[10px] text-white"
+                >
+                    <option value={0}>Off</option>
+                    <option value={1}>Daily</option>
+                    <option value={7}>Weekly</option>
+                    <option value={14}>Every 2 weeks</option>
+                    <option value={30}>Monthly</option>
+                    {![0, 1, 7, 14, 30].includes(intervalDays) && <option value={intervalDays}>Every {intervalDays} days</option>}
+                </select>
+                {intervalDays > 0 && nextCheck && !running && (
+                    <span className="text-[#71717a]">next {new Date(nextCheck) <= new Date() ? 'soon' : new Date(nextCheck).toLocaleDateString()}</span>
+                )}
+            </div>
+
             {running && (
                 <div className="text-[10px] text-[#a1a1aa]">
                     Scanning… {(plan?.files_scanned || 0).toLocaleString()} files so far
@@ -147,6 +178,21 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                         <span className="font-bold">{formatBytes(plan.bytes_to_write)}</span> to write
                         {plan.mode === 'incremental' && <> ({(plan.files_unchanged || 0).toLocaleString()} unchanged)</>}
                     </div>
+                    {typeof plan.new_tape_fill_ratio === 'number' && (
+                        <div className="space-y-0.5">
+                            <div className={cn("font-bold", plan.fills_new_tape ? "text-primary" : "text-[#a1a1aa]")}>
+                                {plan.fills_new_tape
+                                    ? `Ready: enough for ${plan.full_new_tapes || 1} new tape${(plan.full_new_tapes || 1) === 1 ? '' : 's'}`
+                                    : `${Math.round(plan.new_tape_fill_ratio * 100)}% of a new tape`}
+                            </div>
+                            <div className="h-1.5 w-full rounded bg-[#27272a] overflow-hidden">
+                                <div
+                                    className={cn("h-full", plan.fills_new_tape ? "bg-primary" : "bg-amber-400")}
+                                    style={{ width: `${Math.round(Math.min(1, plan.new_tape_fill_ratio) * 100)}%` }}
+                                />
+                            </div>
+                        </div>
+                    )}
                     {plan.tapes_needed ? (
                         <div>
                             {plan.tapes_needed} tape{plan.tapes_needed === 1 ? '' : 's'}:{' '}
@@ -165,7 +211,7 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                         <div className="text-amber-400">{plan.files_too_large_for_a_tape} file(s) larger than one tape will be skipped</div>
                     )}
                     <div className="text-[#71717a]">
-                        Checked {plan.finished_at ? new Date(plan.finished_at).toLocaleString() : ''}
+                        {plan.trigger === 'scheduled' ? 'Auto-checked' : 'Checked'} {plan.finished_at ? new Date(plan.finished_at).toLocaleString() : ''}
                         {plan.duration_seconds ? ` in ${formatDuration(plan.duration_seconds)}` : ''}
                     </div>
                     {!!plan.tapes_needed && (

@@ -214,12 +214,19 @@ export interface SourcePlan {
     start_tape?: string | null
     bytes_per_tape?: number[]
     files_too_large_for_a_tape?: number
+    usable_bytes_per_tape?: number
+    new_tape_bytes?: number
+    new_tape_fill_ratio?: number
+    fills_new_tape?: boolean
+    full_new_tapes?: number
+    trigger?: 'manual' | 'scheduled'
 }
 
 export interface SourceItem {
     id: number
     name: string
     backup_mode?: 'full' | 'incremental'
+    plan_interval_days?: number
     type?: string
     source_type?: string
     source_path?: string
@@ -1091,7 +1098,7 @@ export class ApiClient {
     }
 
     async getSourcePlan(sourceId: string) {
-        return this.request<{ plan: SourcePlan | null; backup_mode: 'full' | 'incremental'; suggested_start_tape?: string | null }>(
+        return this.request<{ plan: SourcePlan | null; backup_mode: 'full' | 'incremental'; plan_interval_days?: number; next_check_at?: string | null; suggested_start_tape?: string | null }>(
             `/api/sources/${encodeURIComponent(sourceId)}/plan`
         )
     }
@@ -1103,8 +1110,8 @@ export class ApiClient {
         })
     }
 
-    async updateSourceSettings(sourceId: string, settings: { backup_mode: 'full' | 'incremental' }) {
-        return this.request<{ source_id: string; backup_mode: string }>(`/api/sources/${encodeURIComponent(sourceId)}/settings`, {
+    async updateSourceSettings(sourceId: string, settings: { backup_mode?: 'full' | 'incremental'; plan_interval_days?: number }) {
+        return this.request<{ source_id: string; backup_mode: string; plan_interval_days: number; next_check_at?: string | null }>(`/api/sources/${encodeURIComponent(sourceId)}/settings`, {
             method: 'PUT',
             body: JSON.stringify(settings)
         })
