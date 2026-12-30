@@ -1167,6 +1167,26 @@ export class ApiClient {
         return this.request<{ started: SourcePlan[] }>('/api/sources/plan-all', { method: 'POST' })
     }
 
+    async getInsertedTape() {
+        return this.request<{
+            state: 'empty' | 'registered' | 'unassigned' | 'busy' | 'unsupported'
+            name: string | null
+            serial: string | null
+            loaded: boolean
+            suggested_name?: string | null
+            ltfs_formatted?: boolean
+            used_bytes?: number
+            warning?: string
+        }>('/api/drive-only/inserted')
+    }
+
+    async registerNewTape(name?: string) {
+        return this.request<{ barcode: string; serial: string | null }>('/api/drive-only/register-new', {
+            method: 'POST',
+            body: JSON.stringify(name ? { name } : {})
+        })
+    }
+
     async getSourcePlan(sourceId: string) {
         return this.request<{ plan: SourcePlan | null; backup_mode: 'full' | 'incremental'; plan_interval_days?: number; next_check_at?: string | null; suggested_start_tape?: string | null }>(
             `/api/sources/${encodeURIComponent(sourceId)}/plan`

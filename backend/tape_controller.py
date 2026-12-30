@@ -664,6 +664,46 @@ class TapeLibraryController:
                 return key[len("cartridge_serial."):]
         return None
 
+    def detect_inserted_tape(self, drive: int = 0, ignore_reservation: bool = False) -> Dict[str, Any]:
+        """Drive-only: what is in the drive right now?
+
+        Returns {"state": "empty" | "registered" | "unassigned" | "busy",
+                 "name": registered name or None, "serial": MAM serial or None,
+                 "loaded": bool}. Never loads, mounts or writes anything.
+        """
+        if not self.drive_only_mode:
+            return {"state": "unsupported", "name": None, "serial": None, "loaded": False}
+        try:
+            from backend.drive_reservations import drive_reservations
+            reservation = drive_reservations.get_reservation(drive)
+        except Exception:
+            reservation = None
+        if reservation and not ignore_reservation:
+            return {"state": "busy", "name": self.manual_tape_barcode, "serial": None, "loaded": True,
+                    "detail": reservation.get("operation") if isinstance(reservation, dict) else None}
+        try:
+            if self._is_ltfs_mounted(drive=drive):
+                return {"state": "busy", "name": self.manual_tape_barcode, "serial": None, "loaded": True}
+        except Exception:
+            pass
+        loaded = False
+        try:
+            loaded = bool(self._medium_present(drive))
+        except Exception:
+            loaded = False
+        serial = self.get_cartridge_serial(drive)
+        if not serial and not loaded:
+            return {"state": "empty", "name": None, "serial": None, "loaded": False}
+        name = self._name_for_serial(serial) if serial else None
+        if not name and self.manual_tape_barcode and not serial:
+            name = self.manual_tape_barcode  # cartridge without readable MAM: trust the registration
+        if name:
+            if self.manual_tape_barcode != name:
+                self.manual_tape_barcode = name
+                self._set_mounted_tape(drive, name)
+            return {"state": "registered", "name": name, "serial": serial, "loaded": loaded}
+        return {"state": "unassigned", "name": None, "serial": serial, "loaded": loaded}
+
     def identify_inserted_tape(self, drive: int = 0) -> Optional[str]:
         """Drive-only: return the registered name of the cartridge in the drive.
 

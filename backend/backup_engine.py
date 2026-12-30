@@ -282,7 +282,39 @@ class BackupEngine:
                     current = None
             return isinstance(current, str) and current.strip() == str(barcode).strip()
 
-        if registered():
+        def adopt_unassigned() -> bool:
+            """A new tape is wanted and an unassigned cartridge is in the drive: use it."""
+            if not hasattr(controller, 'detect_inserted_tape'):
+                return False
+            if hasattr(controller, '_serial_for_name') and controller._serial_for_name(barcode):
+                return False  # this name belongs to a known cartridge; wait for that one
+            try:
+                conn = self.db._get_conn()
+                if conn.execute('SELECT 1 FROM archived_files WHERE tape_barcode = ? LIMIT 1', (barcode,)).fetchone():
+                    return False  # existing tape with data: never substitute another cartridge
+            except Exception:
+                return False
+            try:
+                det = controller.detect_inserted_tape(drive, ignore_reservation=True)
+            except Exception:
+                return False
+            if det.get('state') != 'unassigned':
+                return False
+            try:
+                if hasattr(controller, 'ensure_medium_loaded'):
+                    controller.ensure_medium_loaded(drive)
+                controller.set_manual_tape(barcode)
+                if not self.db.get_tape(barcode):
+                    self.db.add_tape(barcode=barcode, slot=0)
+            except Exception as e:
+                self.db.add_job_log(job_id, "warning", f"Could not register the unassigned tape as {barcode}: {e}")
+                return False
+            self.db.add_job_log(job_id, "info",
+                                f"Unassigned tape (serial {det.get('serial') or 'unknown'}) found in drive {drive}; "
+                                f"registered as {barcode}. Label it {barcode}.")
+            return True
+
+        if registered() or adopt_unassigned():
             return True
 
         try:
@@ -290,8 +322,8 @@ class BackupEngine:
         except ValueError:
             timeout = 0.0
         deadline = time.monotonic() + timeout if timeout > 0 else None
-        message = (f"Insert tape {barcode} ({position} of {total}) into drive {drive}, "
-                   f"then confirm it with Insert tape / POST /api/drive-only/insert-tape")
+        message = (f"Insert tape {barcode} ({position} of {total}) into drive {drive}. "
+                   f"A new, unassigned tape is registered as {barcode} automatically.")
         self.db.add_job_log(job_id, "warning", message)
         self.db.update_job_status(job_id, 'queued_waiting_media', message=message)
         self._emit_job_update(job_id, 'queued_waiting_media', message)
@@ -307,7 +339,7 @@ class BackupEngine:
             if self.cancel_flags[job_id].is_set():
                 self.db.add_job_log(job_id, "warning", f"Cancelled while waiting for tape {barcode}")
                 return False
-            if registered():
+            if registered() or adopt_unassigned():
                 self.db.add_job_log(job_id, "info", f"Tape {barcode} registered; continuing")
                 self.db.update_job_status(job_id, 'running', message=f"Writing to {barcode}")
                 self._emit_job_update(job_id, 'running', f"Writing to {barcode}")

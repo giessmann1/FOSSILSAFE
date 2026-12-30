@@ -73,3 +73,21 @@ def test_unknown_or_unreadable_cartridge_is_not_identified():
     assert c.identify_inserted_tape(0) is None
     c.set_manual_tape("FS0003L5")  # still allowed without MAM
     assert c.manual_tape_barcode == "FS0003L5"
+
+
+def _detect_ctl(serial, loaded=True):
+    c = _ctl(serial)
+    c._medium_present = lambda drive=0: loaded
+    c._is_ltfs_mounted = lambda drive=0, mount_point=None: False
+    return c
+
+
+def test_detect_reports_empty_unassigned_and_registered():
+    assert _detect_ctl(None, loaded=False).detect_inserted_tape()["state"] == "empty"
+    c = _detect_ctl("NEWSERIAL1")
+    det = c.detect_inserted_tape()
+    assert det["state"] == "unassigned" and det["serial"] == "NEWSERIAL1"
+    c.set_manual_tape("FS0002L5")
+    c.manual_tape_barcode = None
+    det = c.detect_inserted_tape()
+    assert det == {"state": "registered", "name": "FS0002L5", "serial": "NEWSERIAL1", "loaded": True}

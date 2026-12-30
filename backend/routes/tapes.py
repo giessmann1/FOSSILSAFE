@@ -1514,3 +1514,68 @@ def update_tape_naming():
     if not data.get('preview_only'):
         current_app.log_info(f"Tape naming scheme changed to {tape_naming.format_name(cfg, cfg['start'])}", 'tape')
     return success_response(data={'naming': cfg, 'preview': preview, 'saved': not data.get('preview_only')})
+
+
+@tapes_bp.route('/api/drive-only/inserted', methods=['GET'])
+@require_role('viewer')
+def get_inserted_tape():
+    """What is in the standalone drive: empty, a registered tape, or an unassigned one
+    (with the name it would get under the naming scheme)."""
+    tape_controller = cast(Any, _get_controller())
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not tape_controller or not hasattr(tape_controller, 'detect_inserted_tape'):
+        return error_response("Tape hardware unavailable", status_code=503)
+    det = tape_controller.detect_inserted_tape(0)
+    data = dict(det)
+    if det.get('state') == 'unassigned' and db is not None:
+        from backend.utils import tape_naming
+        try:
+            data['suggested_name'] = tape_naming.next_free_names(db._get_conn(), 1)[0]
+        except ValueError as e:
+            data['suggested_name'] = None
+            data['warning'] = str(e)
+    if det.get('state') == 'registered' and db is not None and det.get('name'):
+        tape = db.get_tape(det['name']) or {}
+        data['ltfs_formatted'] = bool(tape.get('ltfs_formatted'))
+        data['used_bytes'] = int(tape.get('used_bytes') or 0)
+    return success_response(data=data)
+
+
+@tapes_bp.route('/api/drive-only/register-new', methods=['POST'])
+@require_role('operator')
+def register_new_tape():
+    """Register the unassigned tape in the drive under the next name of the naming
+    scheme (or a given free name). Body: {"name": optional}."""
+    tape_controller = cast(Any, _get_controller())
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not tape_controller or not db or not hasattr(tape_controller, 'detect_inserted_tape'):
+        return error_response("Services unavailable", status_code=503)
+    det = tape_controller.detect_inserted_tape(0)
+    if det.get('state') != 'unassigned':
+        state = det.get('state')
+        if state == 'registered':
+            return error_response(f"The tape in the drive is already registered as {det.get('name')}", status_code=409)
+        return error_response(f"No unassigned tape in the drive (state: {state})", status_code=409)
+    from backend.utils import tape_naming
+    conn = db._get_conn()
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('name') or '').strip().upper()
+    try:
+        if not name:
+            name = tape_naming.next_free_names(conn, 1)[0]
+        elif name in tape_naming.taken_names(conn):
+            return error_response(f"The name {name} is already taken", status_code=409)
+    except ValueError as e:
+        return error_response(str(e), status_code=400)
+    ok, reason = validate_data_tape_eligibility([name], db, "data")
+    if not ok:
+        return error_response(reason, status_code=400)
+    try:
+        tape_controller.ensure_medium_loaded(0)
+        tape_controller.set_manual_tape(name)
+    except ValueError as e:
+        return error_response(str(e), status_code=409)
+    if not db.get_tape(name):
+        db.add_tape(barcode=name, slot=0)
+    current_app.log_info(f"Unassigned tape (serial {det.get('serial')}) registered as {name}", 'tape')
+    return success_response(message=f"Tape registered as {name}", data={'barcode': name, 'serial': det.get('serial')})

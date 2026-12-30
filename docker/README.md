@@ -141,3 +141,16 @@ prefix, number of digits, start number, suffix and the tape generation of new
 tapes (used for capacity and part sizes). Preview shows the next free names.
 Existing tapes keep their names; names of registered tapes, tapes in unfinished
 jobs and deleted tapes are never suggested again. API: `GET/PUT /api/tape-naming`.
+
+## New tapes: no manual registration
+
+The Tapes and Sources pages show what is in the drive. A cartridge FossilSafe
+has never seen (unknown MAM serial) appears as **Unassigned tape in the drive**
+with **Register as <next name>** and **Register & format**. Known cartridges are
+recognised by their serial.
+
+"Back up now" needs no preparation either: when the job waits for a new tape
+and finds an unassigned cartridge in the drive, it registers it under the
+planned name and continues (and formats it first with
+`FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`). Tapes that already hold data are never
+substituted. API: `GET /api/drive-only/inserted`, `POST /api/drive-only/register-new`.

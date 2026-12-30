@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/EmptyState"
 import { ContextPanel } from "@/components/ContextPanel"
 import RestoreWizard from "@/components/RestoreWizard"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
+import DriveStatusBanner from "@/components/DriveStatusBanner"
 import PromptModal from "@/components/ui/PromptModal"
 import { AppIcon } from "@/components/ui/AppIcon"
 import { useToast } from "@/contexts/toastStore"
@@ -436,6 +437,7 @@ export default function TapesPage() {
     if (tapes.length === 0) {
         return (
             <div className="space-y-6">
+                <DriveStatusBanner onRegistered={() => void handleRefreshInventory()} />
                 <EmptyState
                     icon={Inbox}
                     title="No Tapes in Library"
@@ -557,6 +559,10 @@ export default function TapesPage() {
                             </div>
                         )}
                     </div>
+                </div>
+
+                <div className="px-4 md:px-6 pt-3">
+                    <DriveStatusBanner onRegistered={() => void handleRefreshInventory()} />
                 </div>
 
                 {/* Filters Row */}

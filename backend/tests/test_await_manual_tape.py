@@ -67,3 +67,50 @@ def test_auto_format_only_when_enabled_and_tape_is_new(monkeypatch):
     eng.db.get_tape = lambda b: None
     conn.execute("insert into archived_files values ('FS0003L5')")
     assert eng._should_auto_format("FS0003L5") is False
+
+
+class _AdoptCtl(_Ctl):
+    def __init__(self, state, known_serial=None):
+        super().__init__(None)
+        self.state = state
+        self.known_serial = known_serial
+
+    def detect_inserted_tape(self, drive=0, ignore_reservation=False):
+        return {"state": self.state, "serial": "S1"}
+
+    def _serial_for_name(self, name):
+        return self.known_serial
+
+    def ensure_medium_loaded(self, drive=0):
+        return True
+
+    def set_manual_tape(self, barcode):
+        self.manual_tape_barcode = barcode
+
+
+def _engine_with_catalog(rows=()):
+    import sqlite3
+    eng = _engine()
+    conn = sqlite3.connect(":memory:")
+    conn.execute("create table archived_files(tape_barcode text)")
+    for r in rows:
+        conn.execute("insert into archived_files values (?)", (r,))
+    eng.db._get_conn = lambda: conn
+    eng.db.get_tape = lambda b: None
+    return eng
+
+
+def test_unassigned_tape_is_adopted_for_a_new_tape():
+    eng = _engine_with_catalog()
+    ctl = _AdoptCtl("unassigned")
+    assert eng._await_manual_tape(1, ctl, "FS0002L5", 0, 1, 1) is True
+    assert ctl.manual_tape_barcode == "FS0002L5"
+    eng.db.add_tape.assert_called_once()
+
+
+def test_unassigned_tape_is_not_used_for_a_tape_that_holds_data(monkeypatch):
+    eng = _engine_with_catalog(rows=["FS0001L5"])
+    monkeypatch.setattr(time, "sleep", lambda s: eng.cancel_flags[1].set())
+    ctl = _AdoptCtl("unassigned")
+    assert eng._await_manual_tape(1, ctl, "FS0001L5", 0, 1, 2) is False
+    assert ctl.manual_tape_barcode is None

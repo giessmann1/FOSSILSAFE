@@ -7,6 +7,7 @@ import { useToast } from "@/contexts/toastStore"
 import AddSourceModal from "@/components/AddSourceModal"
 import SourceBackupPanel from "@/components/SourceBackupPanel"
 import SourcesSummary from "@/components/SourcesSummary"
+import DriveStatusBanner from "@/components/DriveStatusBanner"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
 import { AppIcon } from "@/components/ui/AppIcon"
 
@@ -97,6 +98,8 @@ export default function SourcesPage() {
                             Add Source
                         </button>
                     </div>
+
+                    <DriveStatusBanner onRegistered={() => setRefreshKey(k => k + 1)} />
 
                     <SourcesSummary onChecked={() => setRefreshKey(k => k + 1)} />
 
