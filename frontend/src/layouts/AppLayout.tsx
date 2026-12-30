@@ -16,6 +16,7 @@ const ROUTE_TO_HELP_SECTION: Record<string, string> = {
     '/': 'dashboard',
     '/jobs': 'jobs',
     '/schedules': 'schedules',
+    '/sources': 'settings',
     '/tapes': 'tapes',
     '/restore': 'restore',
     '/recovery': 'recovery',
@@ -395,6 +396,7 @@ export default function AppLayout() {
                     <NavLink to="/" icon="grid_view" label="Dashboard" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
                     <NavLink to="/jobs" icon="list_alt" label="Jobs" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
                     <NavLink to="/schedules" icon="calendar_month" label="Schedules" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
+                    <NavLink to="/sources" icon="folder_open" label="Sources" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
                     <NavLink to="/tapes" icon="hard_drive" label="Tapes" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
                     <NavLink to="/restore" icon="settings_backup_restore" label="Restore" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />
                     <NavLink to="/recovery" icon="medical_services" label="Disaster Recovery" onNavigate={() => setMobileMenuOpen(false)} onShowTooltip={showRailTooltip} onHideTooltip={hideRailTooltip} activeTooltipId={railTooltip?.id} />

@@ -708,7 +708,7 @@ export default function CreateJobWizard({ isOpen, onClose, onSuccess, tapes = []
                                             </button>
                                         </div>
                                         <Link
-                                            to="/settings?tab=Sources"
+                                            to="/sources"
                                             onClick={onClose}
                                             className="text-[10px] text-primary hover:text-green-300 font-bold uppercase tracking-widest flex items-center gap-1 pb-3 pr-2"
                                         >

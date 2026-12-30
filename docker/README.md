@@ -77,7 +77,7 @@ stores the checksums in the cache, so the following backup scan is fast.
 
 ## Per-source change check and "Back up now"
 
-Settings -> Sources shows a **Backup** column for each local source:
+The **Sources** page (main menu) shows a **Backup** column for each local source:
 
 - **Mode**: default backup mode of the source (Incremental for growing data
   like Movies, Full for things like database dumps). Used by the check, by

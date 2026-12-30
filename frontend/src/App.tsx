@@ -7,6 +7,7 @@ import TapesPage from "@/pages/TapesPage"
 import JobsPage from "@/pages/JobsPage"
 import RestorePage from "@/pages/RestorePage"
 import EquipmentPage from "@/pages/EquipmentPage"
+import SourcesPage from "@/pages/SourcesPage"
 import SettingsPage from "@/pages/SettingsPage"
 import RecoveryPage from "@/pages/RecoveryPage"
 import SchedulesPage from "@/pages/SchedulesPage"
@@ -222,6 +223,7 @@ function AppContent() {
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/sources" element={<SourcesPage />} />
           <Route path="/tapes" element={<TapesPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/schedules" element={<SchedulesPage />} />
