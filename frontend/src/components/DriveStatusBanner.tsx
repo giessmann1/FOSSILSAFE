@@ -41,14 +41,10 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
             if (!res.success || !res.data) throw new Error(res.error || 'Could not register the tape')
             const name = res.data.barcode
             if (format) {
-                if (!window.confirm(`Format ${name} as LTFS now? This erases everything on the tape.`)) {
-                    setMessage(`Registered as ${name}. Label the tape ${name}.`)
-                } else {
-                    const f = await api.formatTape(name, 0)
-                    setMessage(f.success
-                        ? `Registered as ${name}; formatting started (see Jobs). Label the tape ${name}.`
-                        : `Registered as ${name}, but formatting failed to start: ${f.error || 'unknown error'}`)
-                }
+                const f = await api.formatTape(name, 0)
+                setMessage(f.success
+                    ? `Registered as ${name}; formatting started (see Jobs). Label the tape ${name}.`
+                    : `Registered as ${name}, but formatting failed to start: ${f.error || 'unknown error'}`)
             } else {
                 setMessage(`Registered as ${name}. Label the tape ${name}.`)
             }
@@ -78,7 +74,7 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
                     </button>
                     <button type="button" disabled={busy} onClick={() => void register(true)}
                         className="h-8 px-3 rounded bg-amber-400 text-black text-[10px] font-bold uppercase disabled:opacity-50">
-                        Register &amp; format
+                        Register &amp; format (erases tape)
                     </button>
                 </div>
             </div>
