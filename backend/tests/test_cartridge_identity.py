@@ -162,3 +162,47 @@ def test_hashed_ltfs_serial_matches_its_tape_name():
     assert T._barcodes_match("TAPE-01", serial)
     assert not T._barcodes_match("TAPE-02", serial)
     assert T._barcodes_match("FS0001L5", "FS0001")
+
+
+def test_eject_retries_while_drive_is_busy(monkeypatch):
+    import time as _time
+    monkeypatch.setattr(_time, "sleep", lambda s: None)
+    c = _detect_ctl("AD5DR4PNR5")
+    calls = {"offline": 0}
+
+    def run(cmd, **kw):
+        if "offline" in cmd:
+            calls["offline"] += 1
+            if calls["offline"] < 3:
+                return SimpleNamespace(returncode=1, stdout="", stderr="/dev/nst0: Device or resource busy")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    c.command_runner = SimpleNamespace(run=run)
+    c._get_drive_release_block = lambda drive: None
+    c._release_verified_at = {}
+    c.unmount_ltfs = lambda drive=0: True
+    c.mounted_tape = "TAPE-01"
+    c.manual_tape_barcode = "TAPE-01"
+    c.unload_tape(drive=0, eject=True)
+    assert calls["offline"] == 3
+
+
+def test_busy_eject_after_ltfs_release_does_not_block_the_drive(monkeypatch):
+    import time as _time
+    monkeypatch.setattr(_time, "sleep", lambda s: None)
+    c = _detect_ctl("AD5DR4PNR5")
+    c.command_runner = SimpleNamespace(run=lambda cmd, **kw: SimpleNamespace(
+        returncode=1 if "offline" in cmd else 0, stdout="", stderr="Device or resource busy"))
+    c._eject_busy_timeout = 0
+    c._get_drive_release_block = lambda drive: None
+    c._release_verified_at = {}
+    c.unmount_ltfs = lambda drive=0: True
+    c._is_ltfs_mounted = lambda drive=0, mount_point=None: False
+    latched = []
+    c._latch_drive_release_block = lambda *a, **k: latched.append(a)
+    c.mounted_tape = "TAPE-01"
+    c.manual_tape_barcode = "TAPE-01"
+    import pytest
+    with pytest.raises(Exception, match="Try again"):
+        c.unload_tape(drive=0, eject=True)
+    assert latched == []

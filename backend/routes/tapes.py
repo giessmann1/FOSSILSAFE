@@ -324,6 +324,13 @@ def eject_manual_tape():
             return error_response('This endpoint is only for drive-only mode', status_code=400)
         
         previous_tape = getattr(tape_controller, 'mounted_tape', None)
+        # A failed earlier eject may have left a safety block. Clear it only after
+        # re-verifying that LTFS has released the drive.
+        if hasattr(tape_controller, '_get_drive_release_block') and tape_controller._get_drive_release_block(0):
+            ok, msg = tape_controller.reconcile_and_clear_drive_block(drive=0)
+            if not ok:
+                return error_response(msg, status_code=409)
+            current_app.log_info(f"Drive release block cleared before eject: {msg}", 'tape')
         tape_controller.unload_tape(eject=True)
         tape_controller._suppress_autoload = True
         try:

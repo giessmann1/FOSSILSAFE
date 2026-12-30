@@ -1787,14 +1787,32 @@ class TapeLibraryController:
                         f"Tape '{mounted}' unmounted and unlocked in drive {drive} (left loaded for reuse).",
                     )
                     return True
-                off_res = self.command_runner.run(
-                    ['sudo', '-n', 'mt', '-f', dev_path, 'offline'],
-                    timeout=120,
-                    name="mt_offline",
-                    allow_retry=False,
-                )
+                # The st device is opened exclusively: a status poll that happens to
+                # run at the same moment makes 'mt offline' fail with EBUSY. Retry.
+                deadline = time.monotonic() + float(getattr(self, '_eject_busy_timeout', 60))
+                while True:
+                    off_res = self.command_runner.run(
+                        ['sudo', '-n', 'mt', '-f', dev_path, 'offline'],
+                        timeout=120,
+                        name="mt_offline",
+                        allow_retry=False,
+                    )
+                    if off_res.returncode == 0:
+                        break
+                    err_txt = (off_res.stderr or off_res.stdout or f"rc={off_res.returncode}").strip()
+                    if "busy" not in err_txt.lower() or time.monotonic() >= deadline:
+                        break
+                    time.sleep(2)
                 if off_res.returncode != 0:
                     err_txt = (off_res.stderr or off_res.stdout or f"rc={off_res.returncode}").strip()
+                    ltfs_released = False
+                    try:
+                        ltfs_released = not self._is_ltfs_mounted(drive=drive)
+                    except Exception:
+                        ltfs_released = False
+                    if ltfs_released:
+                        # LTFS already let go: the tape is safe in the drive, no block needed.
+                        raise TapeUnloadError(f"Could not eject drive {drive}: {err_txt}. Try again in a moment.")
                     self._latch_drive_release_block(
                         drive,
                         mounted,
