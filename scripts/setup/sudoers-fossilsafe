@@ -45,6 +45,7 @@ fossilsafe ALL=(root) NOPASSWD: /usr/local/bin/mkltfs -d /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/bin/ltfsck /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/local/bin/ltfsck /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/bin/sg_logs --page=0x38 /dev/*
+fossilsafe ALL=(root) NOPASSWD: /usr/bin/sg_logs --page=0x00 /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/bin/sg_requests --progress /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/bin/sg_prevent --allow /dev/*
 fossilsafe ALL=(root) NOPASSWD: /usr/bin/sg_read_attr /dev/*

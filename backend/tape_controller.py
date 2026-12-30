@@ -2442,8 +2442,28 @@ class TapeLibraryController:
                         ready_confirmed = True
                         break
                     err = (prob_res.stderr or prob_res.stdout or f"rc={prob_res.returncode}").strip()
-                    if "busy" in err.lower():
+                    err_l = err.lower()
+                    if "busy" in err_l:
                         last_probe_err = err
+                    elif prob_res.returncode != 127 and (
+                        "illegal request" in err_l or "field in cdb" in err_l or "invalid field" in err_l
+                    ):
+                        # Log page 0x38 is vendor-specific (IBM). Drives such as HP Ultrium
+                        # reject it with ILLEGAL REQUEST; fall back to the mandatory
+                        # "supported log pages" page 0x00, which every SCSI tape drive answers.
+                        fb_res = self.command_runner.run(
+                            ['sudo', '-n', 'sg_logs', '--page=0x00', probe_target],
+                            timeout=10,
+                            name="sg_logs_probe_fallback",
+                            allow_retry=False,
+                        )
+                        if fb_res.returncode == 0:
+                            ready_confirmed = True
+                            break
+                        fb_err = (fb_res.stderr or fb_res.stdout or f"rc={fb_res.returncode}").strip()
+                        last_probe_err = f"{err}; fallback page 0x00: {fb_err}"
+                        if "busy" not in fb_err.lower():
+                            break
                     elif prob_res.returncode == 127:
                         mt_res = self.command_runner.run(
                             ['sudo', '-n', 'mt', '-f', device_path, 'status'],
