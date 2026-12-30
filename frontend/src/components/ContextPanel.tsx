@@ -622,22 +622,26 @@ export function ContextPanel({
 function DeleteTapeAction({ barcode }: { barcode: string }) {
     const [note, setNote] = useState('')
     const [deleted, setDeleted] = useState(false)
+    const [forget, setForget] = useState(false)
     const remove = async () => {
-        const typed = window.prompt(
-            `Delete ${barcode} from the library?\n\n` +
-            `Use this when the tape is lost or damaged. All files catalogued on it are forgotten ` +
-            `and will be backed up again by the next backup of their source. ` +
-            `The name ${barcode} will not be used for a new tape again.\n\n` +
-            `Type ${barcode} to confirm:`)
+        const explain = forget
+            ? `FossilSafe forgets ${barcode} completely: its catalog entries, its cartridge serial and the name. ` +
+              `If the cartridge is inserted again it shows up as a new, unassigned tape, and the name ${barcode} ` +
+              `may be given to another tape (remove or relabel the old label). Queued jobs that list it lose it.`
+            : `Use this when the tape is lost or damaged. All files catalogued on it are forgotten and will be ` +
+              `backed up again by the next backup of their source. The name ${barcode} will not be used for a new tape again.`
+        const typed = window.prompt(`${forget ? 'Forget' : 'Delete'} ${barcode}?\n\n${explain}\n\nType ${barcode} to confirm:`)
         if (typed === null) return
         if (typed.trim().toUpperCase() !== barcode.toUpperCase()) {
-            setNote('Name did not match; nothing was deleted.')
+            setNote('Name did not match; nothing was changed.')
             return
         }
-        const res = await api.deleteTapeFromLibrary(barcode)
+        const res = await api.deleteTapeFromLibrary(barcode, forget)
         if (res.success && res.data) {
             setDeleted(true)
-            setNote(`${barcode} deleted. ${res.data.catalog_entries_removed} file entries removed; run "Check for changes" on the affected source.`)
+            setNote(`${barcode} ${forget ? 'forgotten' : 'deleted'}. ${res.data.catalog_entries_removed} file entries removed; ` +
+                `run "Check for changes" on the affected source.` +
+                (res.data.jobs_updated?.length ? ` Removed from job(s) ${res.data.jobs_updated.join(', ')}.` : ''))
         } else {
             setNote(res.error || 'Could not delete the tape')
         }
@@ -646,10 +650,16 @@ function DeleteTapeAction({ barcode }: { barcode: string }) {
         <div className="mb-4 rounded border border-[#27272a] bg-[#18181b]/50 p-3 space-y-2">
             <div className="text-[9px] text-[#a1a1aa] uppercase font-mono font-bold tracking-widest">Lost or damaged?</div>
             {!deleted && (
-                <button type="button" onClick={() => void remove()}
-                    className="h-7 px-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 text-[10px] font-bold uppercase">
-                    Delete from library
-                </button>
+                <>
+                    <label className="flex items-center gap-2 text-[10px] text-[#a1a1aa]">
+                        <input type="checkbox" checked={forget} onChange={e => setForget(e.target.checked)} className="accent-red-500" />
+                        Forget completely (name can be reused, cartridge counts as new)
+                    </label>
+                    <button type="button" onClick={() => void remove()}
+                        className="h-7 px-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 text-[10px] font-bold uppercase">
+                        {forget ? 'Forget tape' : 'Delete from library'}
+                    </button>
+                </>
             )}
             {note && <div className="text-[10px] text-[#a1a1aa]">{note}</div>}
         </div>

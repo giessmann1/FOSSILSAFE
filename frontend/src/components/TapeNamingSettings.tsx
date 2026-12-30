@@ -16,6 +16,7 @@ export default function TapeNamingSettings() {
     const [preview, setPreview] = useState<string[]>([])
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
+    const [reserved, setReserved] = useState<Array<{ barcode: string; deleted_at: string }>>([])
 
     const load = useCallback(async () => {
         const res = await api.getTapeNaming()
@@ -24,6 +25,8 @@ export default function TapeNamingSettings() {
             setSaved(res.data.naming)
             setPreview(res.data.preview || [])
         }
+        const r = await api.getReservedTapeNames()
+        if (r.success && r.data) setReserved(r.data.reserved)
     }, [])
 
     useEffect(() => { queueMicrotask(() => { void load() }) }, [load])
@@ -127,6 +130,30 @@ export default function TapeNamingSettings() {
                     </div>
                 )}
             </div>
+
+            {reserved.length > 0 && (
+                <div className="rounded border border-[#27272a] bg-[#121214] p-4 space-y-2">
+                    <div className={label}>Reserved names of deleted tapes</div>
+                    <p className="text-[10px] text-[#71717a]">
+                        These names are never suggested again because their labels may still exist.
+                        Release a name to forget the tape completely and allow the name again.
+                    </p>
+                    {reserved.map(r => (
+                        <div key={r.barcode} className="flex items-center justify-between text-[11px]">
+                            <span className="font-mono text-white">{r.barcode}</span>
+                            <button type="button"
+                                onClick={async () => {
+                                    if (!window.confirm(`Release ${r.barcode}? It may then be given to a new tape; remove or relabel the old label.`)) return
+                                    const res = await api.releaseReservedTapeName(r.barcode)
+                                    if (res.success) void load()
+                                }}
+                                className="h-6 px-2 rounded border border-[#3f3f46] text-[10px] font-bold uppercase text-[#a1a1aa] hover:text-white">
+                                Release
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
 
             <div className="flex items-center gap-3">
                 <button type="button" onClick={() => void save()} disabled={!dirty || !!error}

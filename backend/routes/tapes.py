@@ -1431,6 +1431,11 @@ def delete_tape_from_library(barcode):
     a new tape.
 
     Requires ?confirm=<barcode> (or {"confirm": "<barcode>"} in the body).
+
+    ?forget=1: forget the tape completely. The name is not reserved (it can be
+    suggested for a new tape again) and the cartridge counts as unassigned when
+    inserted next time. Also allowed while queued/waiting jobs list the tape
+    (they are removed from those jobs' lists); never while a job is running.
     """
     db = cast(Any, getattr(current_app, 'db', None))
     if not db:
@@ -1439,20 +1444,26 @@ def delete_tape_from_library(barcode):
     confirm = request.args.get('confirm') or data.get('confirm')
     if confirm != barcode:
         return error_response(f"Type the tape name to confirm: confirm={barcode}", status_code=400)
-    tape = db.get_tape(barcode)
-    if not tape:
-        return error_response(f"Unknown tape {barcode}", status_code=404)
+    forget = str(request.args.get('forget') or data.get('forget') or '').lower() in ('1', 'true', 'yes')
     conn = db._get_conn()
+    tape = db.get_tape(barcode)
+    known_serial = conn.execute("SELECT 1 FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",)).fetchone()
+    if not tape and not (forget and known_serial):
+        return error_response(f"Unknown tape {barcode}", status_code=404)
+    jobs_to_detach = []
     for row in conn.execute(
-        "SELECT id, tapes FROM jobs WHERE status IN (%s)" % ",".join("?" * len(ACTIVE_JOB_STATUSES)),
+        "SELECT id, tapes, status FROM jobs WHERE status IN (%s)" % ",".join("?" * len(ACTIVE_JOB_STATUSES)),
         ACTIVE_JOB_STATUSES,
     ):
         try:
             job_tapes = json.loads(row['tapes'] or '[]')
         except (TypeError, ValueError):
             job_tapes = []
-        if barcode in job_tapes:
-            return error_response(f"Tape {barcode} is used by unfinished job {row['id']}", status_code=409)
+        if barcode not in job_tapes:
+            continue
+        if not forget or row['status'] in ('running', 'verifying', 'initializing', 'cancelling'):
+            return error_response(f"Tape {barcode} is used by unfinished job {row['id']} ({row['status']})", status_code=409)
+        jobs_to_detach.append((row['id'], [t for t in job_tapes if t != barcode]))
     controller = _get_controller()
     if controller is not None and getattr(controller, 'manual_tape_barcode', None) == barcode:
         try:
@@ -1465,14 +1476,22 @@ def delete_tape_from_library(barcode):
         conn.execute("DELETE FROM archived_files WHERE tape_barcode = ?", (barcode,))
         conn.execute("DELETE FROM tapes WHERE barcode = ?", (barcode,))
         conn.execute("DELETE FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",))
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                     (f"retired_tape.{barcode}", datetime.now(timezone.utc).isoformat()))
+        if forget:
+            conn.execute("DELETE FROM settings WHERE key = ?", (f"retired_tape.{barcode}",))
+            for job_id, remaining in jobs_to_detach:
+                conn.execute("UPDATE jobs SET tapes = ? WHERE id = ?", (json.dumps(remaining), job_id))
+        else:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                         (f"retired_tape.{barcode}", datetime.now(timezone.utc).isoformat()))
         conn.commit()
     except Exception as e:
         conn.rollback()
         return error_response(f"Could not delete tape {barcode}: {e}")
-    current_app.log_info(f"Tape {barcode} deleted from library ({removed} catalog entries removed)", 'tape')
-    return success_response(message=f"Tape {barcode} deleted", data={'barcode': barcode, 'catalog_entries_removed': int(removed)})
+    action = "forgotten completely" if forget else "deleted from library"
+    current_app.log_info(f"Tape {barcode} {action} ({removed} catalog entries removed)", 'tape')
+    return success_response(message=f"Tape {barcode} {action}", data={
+        'barcode': barcode, 'catalog_entries_removed': int(removed), 'forgotten': forget,
+        'name_reserved': not forget, 'jobs_updated': [j for j, _ in jobs_to_detach]})
 
 
 @tapes_bp.route('/api/tape-naming', methods=['GET'])
@@ -1579,3 +1598,31 @@ def register_new_tape():
         db.add_tape(barcode=name, slot=0)
     current_app.log_info(f"Unassigned tape (serial {det.get('serial')}) registered as {name}", 'tape')
     return success_response(message=f"Tape registered as {name}", data={'barcode': name, 'serial': det.get('serial')})
+
+
+@tapes_bp.route('/api/tape-naming/reserved', methods=['GET'])
+@require_role('viewer')
+def list_reserved_tape_names():
+    """Names of tapes deleted from the library (kept reserved)."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    rows = db._get_conn().execute(
+        "SELECT key, value FROM settings WHERE key LIKE 'retired_tape.%' ORDER BY key").fetchall()
+    return success_response(data={'reserved': [
+        {'barcode': r[0][len('retired_tape.'):], 'deleted_at': r[1]} for r in rows]})
+
+
+@tapes_bp.route('/api/tape-naming/reserved/<barcode>', methods=['DELETE'])
+@require_admin
+def release_reserved_tape_name(barcode):
+    """Forget a deleted tape completely: its name may be suggested again."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    conn = db._get_conn()
+    conn.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                 (f"retired_tape.{barcode}", f"cartridge_serial.{barcode}"))
+    conn.commit()
+    current_app.log_info(f"Reserved tape name {barcode} released", 'tape')
+    return success_response(data={'barcode': barcode})

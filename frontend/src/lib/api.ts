@@ -1134,9 +1134,9 @@ export class ApiClient {
         })
     }
 
-    async deleteTapeFromLibrary(barcode: string) {
-        return this.request<{ barcode: string; catalog_entries_removed: number }>(
-            `/api/tapes/${encodeURIComponent(barcode)}?confirm=${encodeURIComponent(barcode)}`,
+    async deleteTapeFromLibrary(barcode: string, forget = false) {
+        return this.request<{ barcode: string; catalog_entries_removed: number; forgotten?: boolean; jobs_updated?: number[] }>(
+            `/api/tapes/${encodeURIComponent(barcode)}?confirm=${encodeURIComponent(barcode)}${forget ? '&forget=1' : ''}`,
             { method: 'DELETE' }
         )
     }
@@ -1185,6 +1185,14 @@ export class ApiClient {
             method: 'POST',
             body: JSON.stringify(name ? { name } : {})
         })
+    }
+
+    async getReservedTapeNames() {
+        return this.request<{ reserved: Array<{ barcode: string; deleted_at: string }> }>('/api/tape-naming/reserved')
+    }
+
+    async releaseReservedTapeName(barcode: string) {
+        return this.request<{ barcode: string }>(`/api/tape-naming/reserved/${encodeURIComponent(barcode)}`, { method: 'DELETE' })
     }
 
     async getSourcePlan(sourceId: string) {

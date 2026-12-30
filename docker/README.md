@@ -119,6 +119,13 @@ are not affected. The deleted name stays reserved and is never suggested for a
 new tape. API: `DELETE /api/tapes/<barcode>?confirm=<barcode>` (refused while an
 unfinished job uses the tape).
 
+**Forget completely** (checkbox in the same place, `&forget=1`): also drops the
+name reservation and the cartridge serial, so the cartridge appears as a new,
+unassigned tape when inserted again and the name can be suggested for another
+tape. Queued or waiting jobs that list the tape lose it; running jobs block
+it. Names of tapes deleted earlier can be released under Settings -> Tape
+Naming -> Reserved names (`DELETE /api/tape-naming/reserved/<barcode>`).
+
 ## Files larger than one tape
 
 Files larger than one tape (LTO-5: more than ~1.27 TB per part by default, set
