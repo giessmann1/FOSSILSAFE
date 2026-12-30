@@ -306,6 +306,11 @@ class BackupEngine:
                 controller.set_manual_tape(barcode)
                 if not self.db.get_tape(barcode):
                     self.db.add_tape(barcode=barcode, slot=0)
+                    try:
+                        from backend.utils import tape_naming
+                        tape_naming.take_from_stock(self.db._get_conn())
+                    except Exception:
+                        pass
             except Exception as e:
                 self.db.add_job_log(job_id, "warning", f"Could not register the unassigned tape as {barcode}: {e}")
                 return False

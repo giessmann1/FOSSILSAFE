@@ -235,18 +235,21 @@ class PlanService:
                 if ts and (oldest is None or ts < oldest):
                     oldest = ts
         spares: List[str] = []
+        stock = 0
         try:
             from backend.tools.plan import _connect_ro
             from backend.utils import tape_naming
             conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
             try:
                 spares = tape_naming.unused_registered_tapes(conn)
+                stock = tape_naming.get_stock(conn)
             finally:
                 conn.close()
         except Exception:
             spares = []
         totals["unused_tapes_on_hand"] = len(spares)
-        totals["tapes_to_order"] = max(0, totals["new_tapes_needed"] - len(spares))
+        totals["blank_tapes_in_stock"] = stock
+        totals["tapes_to_order"] = max(0, totals["new_tapes_needed"] - len(spares) - stock)
         totals["oldest_check"] = oldest.isoformat() if oldest else None
         return {"totals": totals, "sources": rows, "unused_tapes": spares}
 

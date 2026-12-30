@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { api, TapeNaming } from "@/lib/api"
+import TapeStockEditor from "@/components/TapeStockEditor"
 
 const GENERATION_LABELS: Record<string, string> = {
     L5: 'LTO-5 (1.5 TB)',
@@ -17,6 +18,7 @@ export default function TapeNamingSettings() {
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
     const [reserved, setReserved] = useState<Array<{ barcode: string; deleted_at: string }>>([])
+    const [stock, setStock] = useState(0)
 
     const load = useCallback(async () => {
         const res = await api.getTapeNaming()
@@ -27,6 +29,8 @@ export default function TapeNamingSettings() {
         }
         const r = await api.getReservedTapeNames()
         if (r.success && r.data) setReserved(r.data.reserved)
+        const st = await api.getTapeStock()
+        if (st.success && st.data) setStock(st.data.blank_tapes_in_stock)
     }, [])
 
     useEffect(() => { queueMicrotask(() => { void load() }) }, [load])
@@ -129,6 +133,17 @@ export default function TapeNamingSettings() {
                         The suffix {form.suffix} differs from the generation code {form.generation}.
                     </div>
                 )}
+            </div>
+
+            <div className="rounded border border-[#27272a] bg-[#121214] p-4 space-y-2">
+                <div className={label}>Blank tapes in stock (not registered yet)</div>
+                <div className="flex items-center gap-3">
+                    <span className="font-mono text-lg text-white">{stock}</span>
+                    <TapeStockEditor value={stock} onSaved={setStock} />
+                </div>
+                <p className="text-[10px] text-[#71717a]">
+                    Counted in "Tapes to order" on the Sources page. Goes down by one each time a new tape is registered.
+                </p>
             </div>
 
             {reserved.length > 0 && (

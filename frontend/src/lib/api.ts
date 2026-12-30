@@ -210,6 +210,7 @@ export interface PlanSummary {
         bytes_to_write: number
         new_tapes_needed: number
         unused_tapes_on_hand: number
+        blank_tapes_in_stock: number
         tapes_to_order: number
         oldest_check: string | null
     }
@@ -1193,6 +1194,17 @@ export class ApiClient {
 
     async releaseReservedTapeName(barcode: string) {
         return this.request<{ barcode: string }>(`/api/tape-naming/reserved/${encodeURIComponent(barcode)}`, { method: 'DELETE' })
+    }
+
+    async getTapeStock() {
+        return this.request<{ blank_tapes_in_stock: number; unused_registered_tapes: string[] }>('/api/tape-stock')
+    }
+
+    async setTapeStock(count: number) {
+        return this.request<{ blank_tapes_in_stock: number }>('/api/tape-stock', {
+            method: 'PUT',
+            body: JSON.stringify({ blank_tapes_in_stock: count })
+        })
     }
 
     async getSourcePlan(sourceId: string) {

@@ -101,7 +101,9 @@ page or automatically with `FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`.
 - **Across all sources** (top of the Sources page): **Check all sources**
   starts a check for every local source; the card adds up data to write and
   new tapes needed (one source per tape, so tapes add up), shows unused
-  registered tapes on hand and how many tapes to order. Unused registered
+  registered tapes, **blank tapes in stock** (a number you enter: tapes on the
+  shelf that are not registered yet; it goes down by one whenever a new tape
+  is registered) and how many tapes to order (needed - unused - in stock). Unused registered
   tapes are allocated before new names.
 
 API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`,

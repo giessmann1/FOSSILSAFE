@@ -142,3 +142,35 @@ def allocate(conn: sqlite3.Connection, count: int, cfg: Optional[Dict] = None) -
     """Names for ``count`` new tapes: unused registered spares first, then new names."""
     spares = unused_registered_tapes(conn)[:count]
     return spares + (next_free_names(conn, count - len(spares), cfg) if count > len(spares) else [])
+
+
+STOCK_KEY = "blank_tapes_in_stock"
+
+
+def get_stock(conn: sqlite3.Connection) -> int:
+    """Blank tapes on the shelf that are not registered yet (entered by the operator)."""
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (STOCK_KEY,)).fetchone()
+        return max(0, int(json.loads(row[0]))) if row else 0
+    except (sqlite3.Error, TypeError, ValueError):
+        return 0
+
+
+def set_stock(conn: sqlite3.Connection, count) -> int:
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        raise ValueError("blank_tapes_in_stock must be a whole number")
+    if count < 0 or count > 100000:
+        raise ValueError("blank_tapes_in_stock must be between 0 and 100000")
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (STOCK_KEY, json.dumps(count)))
+    conn.commit()
+    return count
+
+
+def take_from_stock(conn: sqlite3.Connection) -> int:
+    """A new tape was registered: one blank tape less on the shelf (never below 0)."""
+    current = get_stock(conn)
+    if current > 0:
+        return set_stock(conn, current - 1)
+    return 0

@@ -160,6 +160,10 @@ def test_summary_adds_new_tapes_across_sources_and_subtracts_spares(env):
     assert t["sources"] == 2 and t["checked"] == 2           # smb source not plannable
     assert t["new_tapes_needed"] == 2                          # one tape per source
     assert t["unused_tapes_on_hand"] == 1 and t["tapes_to_order"] == 1
+    c.execute("insert or replace into settings values ('blank_tapes_in_stock', '5')")
+    c.commit()
+    t = svc.summary()["totals"]
+    assert t["blank_tapes_in_stock"] == 5 and t["tapes_to_order"] == 0
     # the spare is allocated before new names
     names = sorted(n for s in ("movies", "music") for n in svc.get_plan(s)["new_tapes"])
     assert "FS0009L5" in names

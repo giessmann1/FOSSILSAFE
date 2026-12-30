@@ -286,6 +286,11 @@ def confirm_tape_inserted():
         existing = db.get_tape(barcode)
         if not existing:
             db.add_tape(barcode=barcode, slot=0)
+            try:
+                from backend.utils import tape_naming
+                tape_naming.take_from_stock(db._get_conn())
+            except Exception:
+                pass
         
         current_app.log_info(f"Manual tape insertion confirmed: {barcode}", 'tape')
         return success_response(message=f"Tape '{barcode}' registered", data={'barcode': barcode})
@@ -1596,6 +1601,7 @@ def register_new_tape():
         return error_response(str(e), status_code=409)
     if not db.get_tape(name):
         db.add_tape(barcode=name, slot=0)
+        tape_naming.take_from_stock(conn)
     current_app.log_info(f"Unassigned tape (serial {det.get('serial')}) registered as {name}", 'tape')
     return success_response(message=f"Tape registered as {name}", data={'barcode': name, 'serial': det.get('serial')})
 
@@ -1626,3 +1632,33 @@ def release_reserved_tape_name(barcode):
     conn.commit()
     current_app.log_info(f"Reserved tape name {barcode} released", 'tape')
     return success_response(data={'barcode': barcode})
+
+
+
+@tapes_bp.route('/api/tape-stock', methods=['GET'])
+@require_role('viewer')
+def get_tape_stock():
+    """Blank tapes on the shelf that are not registered yet."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    from backend.utils import tape_naming
+    conn = db._get_conn()
+    return success_response(data={'blank_tapes_in_stock': tape_naming.get_stock(conn),
+                                  'unused_registered_tapes': tape_naming.unused_registered_tapes(conn)})
+
+
+@tapes_bp.route('/api/tape-stock', methods=['PUT'])
+@require_role('operator')
+def update_tape_stock():
+    """Set the number of blank, not yet registered tapes on the shelf."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    from backend.utils import tape_naming
+    data = request.get_json(silent=True) or {}
+    try:
+        count = tape_naming.set_stock(db._get_conn(), data.get('blank_tapes_in_stock'))
+    except ValueError as e:
+        return error_response(str(e), status_code=400)
+    return success_response(data={'blank_tapes_in_stock': count})

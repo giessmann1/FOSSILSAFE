@@ -43,3 +43,14 @@ def test_start_number_and_taken_names_are_respected():
 def test_invalid_schemes_are_rejected(cfg):
     with pytest.raises(ValueError):
         tape_naming.validate(cfg)
+
+
+def test_stock_counts_down_and_never_below_zero():
+    c = _db()
+    assert tape_naming.get_stock(c) == 0
+    tape_naming.set_stock(c, 2)
+    assert tape_naming.take_from_stock(c) == 1
+    assert tape_naming.take_from_stock(c) == 0
+    assert tape_naming.take_from_stock(c) == 0
+    with pytest.raises(ValueError):
+        tape_naming.set_stock(c, -1)

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 import { api, PlanSummary } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import TapeStockEditor from "@/components/TapeStockEditor"
 
 function formatBytes(n?: number): string {
     if (!n) return '0 B'
@@ -71,11 +72,14 @@ export default function SourcesSummary({ onChecked }: { onChecked?: () => void }
             </div>
 
             {t && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                     <Stat label="Data to write" value={formatBytes(t.bytes_to_write)} />
                     <Stat label="New tapes needed" value={String(t.new_tapes_needed)} highlight={t.new_tapes_needed > 0} />
-                    <Stat label="Unused tapes on hand" value={String(t.unused_tapes_on_hand)}
-                        sub={summary?.unused_tapes.length ? summary.unused_tapes.slice(0, 4).join(', ') + (summary.unused_tapes.length > 4 ? ', …' : '') : undefined} />
+                    <Stat label="Registered, unused" value={String(t.unused_tapes_on_hand)}
+                        sub={summary?.unused_tapes.length ? summary.unused_tapes.slice(0, 4).join(', ') + (summary.unused_tapes.length > 4 ? ', …' : '') : 'empty tapes FossilSafe knows'} />
+                    <Stat label="Blank in stock" value={String(t.blank_tapes_in_stock ?? 0)}
+                        sub="not registered yet"
+                        action={<TapeStockEditor compact value={t.blank_tapes_in_stock ?? 0} onSaved={() => void load()} />} />
                     <Stat label="Tapes to order" value={String(t.tapes_to_order)} highlight={t.tapes_to_order > 0} />
                 </div>
             )}
@@ -95,10 +99,13 @@ export default function SourcesSummary({ onChecked }: { onChecked?: () => void }
     )
 }
 
-function Stat({ label, value, sub, highlight }: { label: string; value: string; sub?: string; highlight?: boolean }) {
+function Stat({ label, value, sub, highlight, action }: { label: string; value: string; sub?: string; highlight?: boolean; action?: React.ReactNode }) {
     return (
         <div className="rounded border border-[#27272a] bg-[#18181b]/50 p-3">
-            <div className="text-[9px] text-[#a1a1aa] uppercase font-bold tracking-widest">{label}</div>
+            <div className="flex items-center justify-between gap-2">
+                <div className="text-[9px] text-[#a1a1aa] uppercase font-bold tracking-widest">{label}</div>
+                {action}
+            </div>
             <div className={cn("text-lg font-bold font-mono", highlight ? "text-primary" : "text-white")}>{value}</div>
             {sub && <div className="text-[9px] text-[#71717a] font-mono truncate" title={sub}>{sub}</div>}
         </div>
