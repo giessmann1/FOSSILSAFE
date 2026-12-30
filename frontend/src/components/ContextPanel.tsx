@@ -394,6 +394,10 @@ export function ContextPanel({
                     </button>
                 </div>
 
+                {!isCleaningTape(tape) && (
+                    <TapeTrustActions key={`${tape.barcode}:${tape.trust_status || 'unknown'}`} barcode={tape.barcode} trust={tape.trust_status || 'unknown'} />
+                )}
+
                 {activeTab === 'manifest' ? (
                     <>
                         <div className="flex items-center justify-between mb-3 px-1">
@@ -613,3 +617,50 @@ export function ContextPanel({
 // .custom-scrollbar::-webkit-scrollbar { width: 4px; }
 // .custom-scrollbar::-webkit-scrollbar-track { bg: #09090b; }
 // .custom-scrollbar::-webkit-scrollbar-thumb { bg: #27272a; rounded: 4px; }
+
+
+function TapeTrustActions({ barcode, trust }: { barcode: string; trust: string }) {
+    const [current, setCurrent] = useState(trust)
+    const [note, setNote] = useState('')
+    const bad = current === 'lost' || current === 'untrusted' || current === 'partial'
+    const apply = async (next: 'lost' | 'trusted') => {
+        if (next === 'lost' && !window.confirm(
+            `Mark ${barcode} as lost? Its files will be written again to new tapes by the next backup of their source.`)) return
+        const res = await api.setTapeTrust(barcode, next)
+        if (res.success && res.data) {
+            setCurrent(res.data.trust_status)
+            setNote(next === 'lost'
+                ? `${res.data.catalogued_files} file(s) will be backed up again.`
+                : 'Tape counts as a valid copy again.')
+        } else {
+            setNote(res.error || 'Could not change the tape status')
+        }
+    }
+    return (
+        <div className="mb-4 rounded border border-[#27272a] bg-[#18181b]/50 p-3 space-y-2">
+            <div className="text-[9px] text-[#a1a1aa] uppercase font-mono font-bold tracking-widest">Copy status</div>
+            {bad && (
+                <div className="text-[10px] text-amber-300">
+                    {current === 'partial'
+                        ? 'Some files on this tape failed verification; they will be written again by the next backup.'
+                        : 'This tape does not count as a valid copy; its files will be written again by the next backup.'}
+                </div>
+            )}
+            <div className="flex gap-2">
+                {current !== 'lost' && (
+                    <button type="button" onClick={() => void apply('lost')}
+                        className="h-7 px-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 text-[10px] font-bold uppercase">
+                        Mark as lost
+                    </button>
+                )}
+                {bad && (
+                    <button type="button" onClick={() => void apply('trusted')}
+                        className="h-7 px-2 rounded border border-primary/30 bg-primary/10 text-primary text-[10px] font-bold uppercase">
+                        Mark as OK
+                    </button>
+                )}
+            </div>
+            {note && <div className="text-[10px] text-[#a1a1aa]">{note}</div>}
+        </div>
+    )
+}

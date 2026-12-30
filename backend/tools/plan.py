@@ -30,6 +30,7 @@ from typing import Dict, List, Optional
 
 from backend.backup_engine import compute_backup_set_id, compute_incremental_plan
 from backend.config_store import get_data_dir
+from backend.utils import copy_health
 from backend.utils.checksum_cache import ChecksumCache
 from backend.utils.validation import infer_lto_generation
 
@@ -103,7 +104,10 @@ def walk_source(source: str, exact: bool, progress=None) -> List[Dict]:
     return files
 
 
-def fast_plan(files: List[Dict], manifest: Optional[Dict]) -> Dict:
+def fast_plan(files: List[Dict], manifest: Optional[Dict],
+              usable: Optional[Dict[str, set]] = None) -> Dict:
+    """Compare by size + mtime. ``usable`` (relative path -> sizes of usable tape
+    copies) marks unchanged files without a usable copy as MISSING_ON_TAPE."""
     previous = {}
     for e in (manifest or {}).get("files", []) or []:
         if e.get("path"):
@@ -118,7 +122,10 @@ def fast_plan(files: List[Dict], manifest: Optional[Dict]) -> Dict:
         prev_mtime = prev.get("mtime")
         same_mtime = prev_mtime is None or abs(float(prev_mtime) - float(e["mtime"])) < 0.01
         if same_size and same_mtime:
-            skipped.append({**e, "reason": "SKIPPED_UNCHANGED"})
+            if usable is not None and int(e["size"]) not in usable.get(e["path"], set()):
+                to_backup.append({**e, "reason": "MISSING_ON_TAPE"})
+            else:
+                skipped.append({**e, "reason": "SKIPPED_UNCHANGED"})
         else:
             to_backup.append({**e, "reason": "CHANGED"})
     return {"to_backup": to_backup, "skipped": skipped}
@@ -199,15 +206,13 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             basis = "full (no previous snapshot)" if mode == "incremental" else "full"
         elif exact:
             last = {e.get("path"): e.get("checksum") for e in manifest.get("files", []) if e.get("path")}
-            catalog: Dict[str, List[str]] = {}
-            for row in conn.execute("SELECT checksum, tape_barcode FROM archived_files "
-                                    "WHERE checksum IS NOT NULL AND checksum != ''"):
-                catalog.setdefault(row["checksum"], []).append(row["tape_barcode"])
-            available = [r["barcode"] for r in conn.execute("SELECT barcode FROM tapes")]
-            plan = compute_incremental_plan(files, last, catalog, available)
+            catalog = copy_health.usable_checksum_catalog(conn)
+            bad = copy_health.unusable_tapes(conn)
+            available = [r["barcode"] for r in conn.execute("SELECT barcode FROM tapes") if r["barcode"] not in bad]
+            plan = compute_incremental_plan(files, last, catalog, available, require_usable_copy=True)
             basis = f"incremental vs snapshot of job {manifest.get('job_id')} (SHA-256)"
         else:
-            plan = fast_plan(files, manifest)
+            plan = fast_plan(files, manifest, copy_health.usable_paths(conn, source))
             basis = f"incremental vs snapshot of job {manifest.get('job_id')} (size + mtime)"
 
         native = infer_lto_generation(f"X{generation}")[1]
@@ -243,6 +248,7 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             "files_to_write": len(plan["to_backup"]),
             "bytes_to_write": sum(sizes),
             "files_unchanged": len(plan["skipped"]),
+            "files_missing_on_tape": sum(1 for e in plan["to_backup"] if e.get("reason") in ("MISSING_ON_TAPE", "MISSING")),
             "tapes_needed": n_tapes,
             "tape_names": names,
             "new_tapes": names[1:] if uses_start else names,

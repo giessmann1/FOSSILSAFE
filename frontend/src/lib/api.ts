@@ -63,7 +63,7 @@ export interface Tape {
     mount_count?: number
     error_count?: number
     read_count?: number
-    trust_status?: 'trusted' | 'partial' | 'untrusted' | 'unknown'
+    trust_status?: 'trusted' | 'partial' | 'untrusted' | 'unknown' | 'lost'
     worm_lock?: boolean
     retention_expires_at?: string
     is_cleaning_tape?: boolean
@@ -208,6 +208,7 @@ export interface SourcePlan {
     files_to_write?: number
     bytes_to_write?: number
     files_unchanged?: number
+    files_missing_on_tape?: number
     tapes_needed?: number
     tape_names?: string[]
     new_tapes?: string[]
@@ -1095,6 +1096,13 @@ export class ApiClient {
             method: 'POST',
             body: JSON.stringify(data)
         })
+    }
+
+    async setTapeTrust(barcode: string, trustStatus: 'lost' | 'untrusted' | 'partial' | 'trusted' | 'unknown') {
+        return this.request<{ barcode: string; trust_status: string; catalogued_files: number; damaged_copies: number }>(
+            `/api/tapes/${encodeURIComponent(barcode)}/trust`,
+            { method: 'POST', body: JSON.stringify({ trust_status: trustStatus }) }
+        )
     }
 
     async getSourcePlan(sourceId: string) {

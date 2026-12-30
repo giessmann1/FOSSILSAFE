@@ -251,7 +251,9 @@ class PlanService:
             return None
         for barcode in reversed(tapes):
             tape = self.db.get_tape(barcode) if hasattr(self.db, "get_tape") else None
-            if not tape or tape.get("status") in ("full", "error", "offline"):
+            if not tape or tape.get("status") in ("full", "error", "offline", "lost"):
+                continue
+            if (tape.get("trust_status") or "").lower() in ("lost", "untrusted", "partial"):
                 continue
             capacity = int((tape.get("capacity_bytes") or 0) * DEFAULT_USABLE_FRACTION)
             if capacity - int(tape.get("used_bytes") or 0) > 1_000_000_000:

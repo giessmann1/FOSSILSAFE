@@ -93,6 +93,7 @@ def compute_incremental_plan(
     last_snapshot: Dict[str, str],
     catalog_index: Dict[str, List[str]],
     available_tapes: List[str],
+    require_usable_copy: bool = False,
 ) -> Dict[str, object]:
     available = set(available_tapes or [])
     to_backup: List[Dict] = []
@@ -113,7 +114,10 @@ def compute_incremental_plan(
             reason = PLAN_REASON_UNKNOWN
             to_backup.append({**entry, "reason": reason})
         elif snapshot_checksum == checksum:
-            if has_catalog and not tape_present:
+            # Unchanged since the last snapshot: skip only if a usable copy exists.
+            # ``catalog_index`` lists usable copies (lost/untrusted tapes and damaged
+            # copies are excluded), so a file whose copies are all gone is rewritten.
+            if not tape_present and (has_catalog or require_usable_copy):
                 reason = PLAN_REASON_MISSING
                 to_backup.append({**entry, "reason": reason})
             else:
@@ -2260,9 +2264,19 @@ class BackupEngine:
             if backup_mode == 'incremental':
                 last_snapshot = self._load_last_snapshot(backup_set_id)
                 if last_snapshot:
-                    catalog_index = self.db.get_checksum_catalog()
-                    available_tapes = [tape.get('barcode') for tape in self.db.get_tape_inventory()]
-                    plan = compute_incremental_plan(files, last_snapshot, catalog_index, available_tapes)
+                    from backend.utils import copy_health
+                    conn = self.db._get_conn()
+                    catalog_index = copy_health.usable_checksum_catalog(conn)
+                    bad_tapes = copy_health.unusable_tapes(conn)
+                    available_tapes = [tape.get('barcode') for tape in self.db.get_tape_inventory()
+                                       if tape.get('barcode') not in bad_tapes]
+                    plan = compute_incremental_plan(files, last_snapshot, catalog_index, available_tapes,
+                                                    require_usable_copy=True)
+                    missing = (plan.get('summary') or {}).get('reason_counts', {}).get(PLAN_REASON_MISSING, 0)
+                    if missing:
+                        self.db.add_job_log(job_id, "warning",
+                                            f"{missing} unchanged file(s) have no usable copy on tape any more "
+                                            f"(lost, untrusted or damaged); writing them again")
                 else:
                     self.db.add_job_log(
                         job_id,

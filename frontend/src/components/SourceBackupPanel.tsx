@@ -181,6 +181,11 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                         <span className="font-bold">{formatBytes(plan.bytes_to_write)}</span> to write
                         {plan.mode === 'incremental' && <> ({(plan.files_unchanged || 0).toLocaleString()} unchanged)</>}
                     </div>
+                    {!!plan.files_missing_on_tape && (
+                        <div className="text-amber-300">
+                            incl. {plan.files_missing_on_tape.toLocaleString()} unchanged file(s) whose tape copy is lost or damaged
+                        </div>
+                    )}
                     {typeof plan.new_tape_fill_ratio === 'number' && (
                         <div className="space-y-0.5">
                             <div className={cn("font-bold", plan.fills_new_tape ? "text-primary" : "text-[#a1a1aa]")}>

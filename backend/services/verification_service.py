@@ -109,6 +109,17 @@ class VerificationService:
                 # Store per-tape report
                 tape_report['job_id'] = job_id
                 self.db.add_verification_report(tape_report)
+                try:
+                    from backend.utils import copy_health
+                    trust = copy_health.record_verification(
+                        self.db._get_conn(), barcode, tape_report.get('files_checked', 0),
+                        tape_report.get('failure_details') or [])
+                    if trust and trust != 'trusted':
+                        self._log_job(job_id, "error",
+                                      f"Tape {barcode} marked {trust}: its damaged files will be written "
+                                      f"again by the next backup of their source")
+                except Exception as health_err:
+                    logger.warning(f"Could not record copy health for {barcode}: {health_err}")
                 lvl = "info" if tape_report['files_failed'] == 0 and tape_report.get('files_missing', 0) == 0 else "error"
                 self._log_job(
                     job_id,

@@ -1415,3 +1415,39 @@ def save_calibration_mapping():
         return success_response(message="Calibration saved successfully. Please restart the service to apply changes.")
     except Exception as e:
         return error_response(str(e))
+
+
+@tapes_bp.route('/api/tapes/<barcode>/trust', methods=['POST'])
+@require_role('admin')
+def set_tape_trust(barcode):
+    """Mark a tape as lost/damaged (its files are written again by the next backup
+    of their source) or as healthy again.
+
+    Body: {"trust_status": "lost" | "untrusted" | "partial" | "trusted" | "unknown",
+           "clear_damaged": bool}
+    """
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    data = request.get_json(silent=True) or {}
+    status = str(data.get('trust_status') or '').strip().lower()
+    allowed = ('lost', 'untrusted', 'partial', 'trusted', 'unknown')
+    if status not in allowed:
+        return error_response(f"trust_status must be one of {', '.join(allowed)}", status_code=400)
+    if not db.get_tape(barcode):
+        return error_response(f"Unknown tape {barcode}", status_code=404)
+    try:
+        from backend.utils import copy_health
+        conn = db._get_conn()
+        copy_health.ensure_schema(conn)
+        if data.get('clear_damaged') or status in ('trusted', 'unknown'):
+            conn.execute("DELETE FROM damaged_copies WHERE tape_barcode = ?", (barcode,))
+            conn.commit()
+        db.update_tape_trust_status(barcode, status)
+        files = len(db.get_files_by_tape(barcode) or [])
+        damaged = conn.execute("SELECT COUNT(*) FROM damaged_copies WHERE tape_barcode = ?", (barcode,)).fetchone()[0]
+        current_app.log_info(f"Tape {barcode} trust status set to {status}", 'tape')
+        return success_response(data={'barcode': barcode, 'trust_status': status,
+                                      'catalogued_files': files, 'damaged_copies': int(damaged)})
+    except Exception as e:
+        return error_response(str(e))
