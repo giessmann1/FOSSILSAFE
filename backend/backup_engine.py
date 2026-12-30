@@ -232,6 +232,66 @@ class BackupEngine:
         
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _is_drive_only_controller(controller) -> bool:
+        try:
+            return bool(controller.is_drive_only()) if hasattr(controller, 'is_drive_only') else False
+        except Exception:
+            return False
+
+    def _await_manual_tape(self, job_id: int, controller, barcode: str, drive: int,
+                           position: int, total: int) -> bool:
+        """Wait until the operator has inserted and registered ``barcode`` (drive-only mode).
+
+        Returns True when the cartridge is registered for the drive, False when the job
+        was cancelled or the optional timeout (FOSSILSAFE_TAPE_WAIT_TIMEOUT seconds,
+        0 = wait forever) expired.
+        """
+        def registered() -> bool:
+            current = getattr(controller, 'manual_tape_barcode', None)
+            if not current and hasattr(controller, '_get_mounted_tape'):
+                try:
+                    current = controller._get_mounted_tape(drive)
+                except Exception:
+                    current = None
+            return isinstance(current, str) and current.strip() == str(barcode).strip()
+
+        if registered():
+            return True
+
+        try:
+            timeout = float(os.environ.get('FOSSILSAFE_TAPE_WAIT_TIMEOUT', '0') or 0)
+        except ValueError:
+            timeout = 0.0
+        deadline = time.monotonic() + timeout if timeout > 0 else None
+        message = (f"Insert tape {barcode} ({position} of {total}) into drive {drive}, "
+                   f"then confirm it with Insert tape / POST /api/drive-only/insert-tape")
+        self.db.add_job_log(job_id, "warning", message)
+        self.db.update_job_status(job_id, 'queued_waiting_media', message=message)
+        self._emit_job_update(job_id, 'queued_waiting_media', message)
+        if self.webhook_service and hasattr(self.webhook_service, 'trigger_event'):
+            try:
+                self.webhook_service.trigger_event('tape_change_required', {
+                    'job_id': job_id, 'tape': barcode, 'position': position, 'total': total,
+                })
+            except Exception as e:
+                logger.debug(f"Webhook for tape change failed: {e}")
+
+        while True:
+            if self.cancel_flags[job_id].is_set():
+                self.db.add_job_log(job_id, "warning", f"Cancelled while waiting for tape {barcode}")
+                return False
+            if registered():
+                self.db.add_job_log(job_id, "info", f"Tape {barcode} registered; continuing")
+                self.db.update_job_status(job_id, 'running', message=f"Writing to {barcode}")
+                self._emit_job_update(job_id, 'running', f"Writing to {barcode}")
+                return True
+            if deadline is not None and time.monotonic() > deadline:
+                self.db.add_job_log(job_id, "error", f"Timed out waiting for tape {barcode}")
+                self.cancel_flags[job_id].set()
+                return False
+            time.sleep(5)
+
     def _scan_source_with_hashes(
         self,
         smb_path: str,
@@ -2464,6 +2524,15 @@ class BackupEngine:
                         found = self.library_manager.find_controller_for_tape(tape_barcode)
                         if found:
                             controller = found
+
+                    # Drive-only: ask the operator for this cartridge and wait until it
+                    # is inserted and registered (POST /api/drive-only/insert-tape).
+                    if self._is_drive_only_controller(controller):
+                        if not self._await_manual_tape(job_id, controller, tape_barcode, drive,
+                                                       current_tape_idx + 1, len(tapes)):
+                            self.db.update_job_status(job_id, 'cancelled')
+                            self._emit_job_update(job_id, 'cancelled')
+                            return
 
                     # Load tape
                     try:

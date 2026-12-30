@@ -41,3 +41,22 @@ sudo docker exec $C python3 -c 'import json;print(json.load(open("/etc/fossilsaf
 - `privileged: true` is required for systemd, FUSE (LTFS) and SCSI generic
   access to the tape drive.
 - Existing `/data` content (for example from a manual install) is reused as is.
+
+## Tape drive resets
+
+A privileged container receives the host's device nodes when it is created.
+If the tape drive is reset or re-enumerated on the host (its SCSI address
+changes, e.g. `[6:0:0:0]` -> `[6:0:1:0]`), `/dev/nst0` and `/dev/sgN` disappear
+inside the container. Stop and start the app to pick them up again.
+
+## Multi-tape backups in drive-only mode
+
+Select all tapes for a job in write order. When a tape is full, the job unloads
+it, switches to status `queued_waiting_media` and waits (no timeout by default;
+set `FOSSILSAFE_TAPE_WAIT_TIMEOUT` in seconds to limit it) until the next tape is
+inserted and registered:
+
+```bash
+curl -s -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"barcode":"FS0002L5"}' http://127.0.0.1:5000/api/drive-only/insert-tape
+```
