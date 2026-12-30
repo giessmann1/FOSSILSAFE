@@ -111,3 +111,18 @@ written to a new tape by the next backup. Files that also exist on another tape
 are not affected. The deleted name stays reserved and is never suggested for a
 new tape. API: `DELETE /api/tapes/<barcode>?confirm=<barcode>` (refused while an
 unfinished job uses the tape).
+
+## Files larger than one tape
+
+Files larger than one tape (LTO-5: more than ~1.27 TB per part by default, set
+`FOSSILSAFE_MAX_PART_BYTES` to change it) are written as numbered parts, each a
+normal LTFS file: `name.part001of002`, `name.part002of002`. Parts are streamed
+straight from the source (local/NFS sources, no software encryption) and get
+their own checksum; the whole-file checksum is kept in the catalog.
+
+- Restoring any part restores all parts and joins them back into the original
+  file, verified against the whole-file checksum.
+- Without FossilSafe: copy all parts into one folder and run
+  `cat name.part*of002 > name`.
+- The file counts as backed up only when every part was written; deleting a
+  tape that holds one of its parts queues the whole file again.

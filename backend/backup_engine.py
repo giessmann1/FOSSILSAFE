@@ -457,14 +457,102 @@ class BackupEngine:
         return tape_map
 
     def _filter_confirmed_snapshot_files(self, plan: Dict, succeeded_paths: set) -> List[Dict]:
-        """Return only unchanged skipped files plus newly backed-up files that succeeded."""
+        """Return only unchanged skipped files plus newly backed-up files that succeeded.
+
+        A split file counts as backed up once every one of its parts succeeded."""
         confirmed: List[Dict] = []
         for entry in plan.get("skipped", []) or []:
             confirmed.append(entry)
         for entry in plan.get("to_backup", []) or []:
-            if entry.get("path") in succeeded_paths:
-                confirmed.append(entry)
+            parts = entry.get("split_parts")
+            if entry.get("path") in succeeded_paths or (parts and all(p in succeeded_paths for p in parts)):
+                confirmed.append({k: v for k, v in entry.items() if k not in ("split_parts", "split_part_size")})
         return confirmed
+
+    def _confirm_with_splits(self, job_id: int, smb_path: str, backup_set_id: str,
+                             plan: Dict, succeeded_paths: set) -> List[Dict]:
+        """Record completely written split files, then return the confirmed snapshot files."""
+        from backend.utils import file_parts
+        for entry in plan.get("to_backup", []) or []:
+            parts = entry.get("split_parts")
+            if not parts or not all(p in succeeded_paths for p in parts):
+                continue
+            try:
+                file_parts.record_split(
+                    self.db._get_conn(), job_id, backup_set_id, os.path.join(smb_path, entry["path"]),
+                    int(entry.get("size") or 0), entry.get("checksum"), len(parts),
+                    int(entry.get("split_part_size") or 0))
+                self.db.add_job_log(job_id, "info", f"{entry['path']} stored in {len(parts)} parts")
+            except Exception as e:
+                self.db.add_job_log(job_id, "warning", f"Could not record split file {entry['path']}: {e}")
+        return self._filter_confirmed_snapshot_files(plan, succeeded_paths)
+
+    def _split_oversized(self, job_id: int, entries: List[Dict], tapes: List[str],
+                         source_type: str, encryption: str) -> List[Dict]:
+        """Split files larger than one tape into parts (local/NFS sources, no software encryption)."""
+        from backend.utils import file_parts
+        from backend.utils.validation import infer_lto_generation
+        native = infer_lto_generation(tapes[0] if tapes else None)[1]
+        max_part = file_parts.max_part_bytes(native)
+        oversized = [e for e in entries if int(e.get("size") or 0) > max_part]
+        if not oversized:
+            return entries
+        if source_type not in ('local', 'nfs') or encryption == 'software':
+            self.db.add_job_log(job_id, "error",
+                                f"{len(oversized)} file(s) are larger than one tape; splitting needs a local/NFS "
+                                f"source without software encryption, so they will be skipped")
+            return entries
+        out = file_parts.split_entries(entries, max_part)
+        for e in oversized:
+            self.db.add_job_log(job_id, "info",
+                                f"{e['path']} ({int(e['size']) / 1e12:.2f} TB) is larger than one tape: "
+                                f"writing {len(e['split_parts'])} parts of up to {max_part / 1e12:.2f} TB")
+        return out
+
+    def _backup_file_part(self, file_info: dict, smb_path: str, mount_point: str, verify: bool,
+                          source_type: str) -> Tuple[bool, str, Optional[int]]:
+        """Write one byte range of a large file as its own LTFS file (streamed, no staging)."""
+        from backend.utils import file_parts
+        if source_type not in ('local', 'nfs'):
+            return False, "Split parts are only supported for local/NFS sources", None
+        src = os.path.join(smb_path, file_info['part_of'])
+        relative = Path(file_info.get('storage_path', file_info['path']))
+        root = Path(mount_point).resolve()
+        if relative.is_absolute() or '..' in relative.parts or (root / relative).resolve() != root / relative:
+            return False, "Unsafe tape destination", None
+        dest_path = str(root / relative)
+        length = int(file_info['length'])
+        try:
+            st = os.stat(src)
+            if st.st_size != int(file_info.get('whole_size') or st.st_size):
+                return False, f"Source size changed since scan ({st.st_size} != {file_info.get('whole_size')})", None
+            file_info['mode'] = stat_mod.S_IMODE(st.st_mode) & 0o0777
+            space = os.statvfs(root)
+            if length + MIN_FREE_SPACE_BUFFER > space.f_bavail * space.f_frsize:
+                raise _VolumeFull("insufficient free space for part including catalog reserve")
+            checksum = file_parts.copy_range(src, dest_path, int(file_info['offset']), length)
+            os.utime(dest_path, (st.st_atime, st.st_mtime))
+            try:
+                os.chmod(dest_path, 0o644)
+            except OSError:
+                pass
+        except _VolumeFull:
+            raise
+        except OSError as e:
+            if e.errno == errno.ENOSPC:
+                raise _VolumeFull("destination ENOSPC") from e
+            return False, f"Part write failed: {e}", None
+        except Exception as e:
+            return False, f"Part write failed: {e}", None
+        if verify:
+            try:
+                if os.stat(dest_path).st_size != length:
+                    return False, f"Size mismatch after part write ({os.stat(dest_path).st_size} != {length})", None
+            except Exception as e:
+                return False, f"Post-write size check failed: {e}", None
+        file_info['stored_sha256'] = checksum
+        file_info['checksum'] = checksum
+        return True, checksum, self._get_tape_position(dest_path)
 
     def _confirmed_paths_from_db(self, job_id: int, source_root: str) -> set:
         """Resolve confirmed relative paths recorded in archived_files for a job."""
@@ -2318,7 +2406,7 @@ class BackupEngine:
                 details=json.dumps(plan_summary.get("reason_counts", {})),
             )
 
-            files_to_backup = plan["to_backup"]
+            files_to_backup = self._split_oversized(job_id, plan["to_backup"], tapes, source_type, encryption)
             progress.total_files = plan_summary["to_backup_files"]
             progress.total_bytes = plan_summary["to_backup_bytes"]
 
@@ -2487,7 +2575,7 @@ class BackupEngine:
                     raise ValueError("Archive rows do not match released volumes")
                 for item in files_to_backup[:file_idx]:
                     path = os.path.join(smb_path, item['path'])
-                    if not recorded.get(path) or recorded[path] != item.get('checksum'):
+                    if not recorded.get(path) or (not item.get('part_of') and recorded[path] != item.get('checksum')):
                         raise ValueError("Source or archived rows changed since volume checkpoint")
                     succeeded_paths.add(item['path'])
             if len(set(tapes)) != len(tapes):
@@ -3014,7 +3102,7 @@ class BackupEngine:
                             {"job_id": job_id, "status": "completed_with_errors", "errors": len(progress.errors)},
                         )
                     # Record ONLY confirmed files (skipping failed/unwritten files so next incremental retries them)
-                    confirmed_files = self._filter_confirmed_snapshot_files(plan, succeeded_paths)
+                    confirmed_files = self._confirm_with_splits(job_id, smb_path, backup_set_id, plan, succeeded_paths)
                     self._finalize_snapshot(
                         job_id,
                         backup_set_id,
@@ -3033,7 +3121,7 @@ class BackupEngine:
                     bytes_written=progress.processed_bytes,
                 )
 
-                confirmed_files = self._filter_confirmed_snapshot_files(plan, succeeded_paths)
+                confirmed_files = self._confirm_with_splits(job_id, smb_path, backup_set_id, plan, succeeded_paths)
                 self._finalize_snapshot(
                     job_id,
                     backup_set_id,
@@ -3193,6 +3281,8 @@ class BackupEngine:
                            encryption_password: Optional[str] = None, 
                            source_type: str = 'smb') -> Tuple[bool, str, Optional[int]]:
         """Backup a single file with integrity checks"""
+        if file_info.get('part_of'):
+            return self._backup_file_part(file_info, smb_path, mount_point, verify, source_type)
         file_path = file_info.get('path', '')
         file_size = file_info.get('size', 0)
         

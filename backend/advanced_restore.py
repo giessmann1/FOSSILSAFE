@@ -78,6 +78,8 @@ class AdvancedRestoreEngine:
             if file_record:
                 files.append(file_record)
         
+        files = self._expand_split_parts(files)
+
         if not files:
             return RestorePlan(
                 files=[],
@@ -272,6 +274,16 @@ class AdvancedRestoreEngine:
                 latest_job = self.db.get_restore_job(restore_job_id)
                 if latest_job and latest_job.get('status') == 'cancelled':
                     self.db.update_restore_job_status(restore_job_id, 'cancelled')
+                    return False
+
+            if total_failed == 0 and not simulation_mode:
+                reassembly_failed = self._reassemble_split_files(restore_job_id, job.get('destination') or '/restore')
+                if reassembly_failed:
+                    self.db.update_restore_job_status(
+                        restore_job_id,
+                        'failed',
+                        error=f"{reassembly_failed} split file(s) could not be reassembled (parts kept)",
+                    )
                     return False
 
             if total_failed > 0:
@@ -635,6 +647,79 @@ class AdvancedRestoreEngine:
             if unload_res is False:
                 raise RuntimeError("Restore unload failed")
     
+    def _expand_split_parts(self, files: List[Dict]) -> List[Dict]:
+        """Selecting one part of a split file restores all of its parts."""
+        from backend.utils import file_parts
+        seen = {f.get('id') for f in files}
+        out = list(files)
+        try:
+            conn = self.db._get_conn()
+        except Exception:
+            return out
+        for f in files:
+            parsed = file_parts.parse_part(f.get('file_path') or '')
+            if not parsed:
+                continue
+            base, _idx, count = parsed
+            rows = conn.execute(
+                "SELECT id FROM archived_files WHERE job_id = ? AND file_path LIKE ?",
+                (f.get('job_id'), f"{base}.part%of{count:03d}"),
+            ).fetchall()
+            for row in rows:
+                fid = row[0]
+                if fid in seen:
+                    continue
+                rec = self.db.get_archived_file_by_id(fid)
+                if rec:
+                    out.append(rec)
+                    seen.add(fid)
+        return out
+
+    def _reassemble_split_files(self, restore_job_id: int, destination: str) -> int:
+        """Join restored parts back into their original files and verify the checksum.
+
+        Returns the number of files that failed to reassemble."""
+        from backend.utils import file_parts
+        failed = 0
+        part_files = []
+        for root, _dirs, names in os.walk(destination):
+            for name in names:
+                if file_parts.parse_part(name):
+                    part_files.append(os.path.join(root, name))
+        groups = file_parts.reassemble(part_files)
+        if not groups:
+            return 0
+        try:
+            conn = self.db._get_conn()
+        except Exception:
+            conn = None
+        for base, parts in groups.items():
+            if os.path.exists(base):
+                logger.warning(f"Not reassembling {base}: file already exists")
+                failed += 1
+                continue
+            try:
+                checksum = file_parts.join_parts(parts, base)
+                expected = None
+                if conn is not None:
+                    rel = os.path.relpath(base, destination)
+                    for row in conn.execute("SELECT file_path, checksum FROM split_files"):
+                        if row[0].endswith("/" + rel) or row[0] == rel:
+                            expected = row[1]
+                            break
+                if expected and checksum != expected:
+                    os.rename(base, base + ".checksum-mismatch")
+                    logger.error(f"Reassembled {base} does not match its checksum")
+                    failed += 1
+                    continue
+                for part in parts:
+                    os.remove(part)
+                logger.info(f"Restore {restore_job_id}: reassembled {base} from {len(parts)} parts")
+            except Exception as e:
+                logger.error(f"Restore {restore_job_id}: could not reassemble {base}: {e}")
+                failed += 1
+        return failed
+
     def _get_safe_destination(self, base_dest: str, file_path: str) -> str:
         """
         Generate safe destination path (prevent path traversal).

@@ -218,6 +218,9 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                     ) : (
                         <div className="text-primary">Nothing new to back up</div>
                     )}
+                    {!!plan.files_split_into_parts && (
+                        <div className="text-[#a1a1aa]">{plan.files_split_into_parts} file(s) larger than one tape will be written in parts across tapes</div>
+                    )}
                     {!!plan.files_too_large_for_a_tape && (
                         <div className="text-amber-400">{plan.files_too_large_for_a_tape} file(s) larger than one tape will be skipped</div>
                     )}

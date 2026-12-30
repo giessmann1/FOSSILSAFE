@@ -215,6 +215,7 @@ export interface SourcePlan {
     start_tape?: string | null
     bytes_per_tape?: number[]
     files_too_large_for_a_tape?: number
+    files_split_into_parts?: number
     usable_bytes_per_tape?: number
     new_tape_bytes?: number
     new_tape_fill_ratio?: number

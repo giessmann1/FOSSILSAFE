@@ -232,7 +232,11 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             cap = int((row["capacity_bytes"] or native) * usable)
             first_capacity = max(0, cap - int(row["used_bytes"] or 0))
 
-        sizes = [int(e.get("size") or 0) for e in plan["to_backup"]]
+        from backend.utils import file_parts
+        max_part = min(file_parts.max_part_bytes(native), capacity)
+        to_write = file_parts.split_entries([dict(e) for e in plan["to_backup"]], max_part)
+        split_count = sum(1 for e in plan["to_backup"] if int(e.get("size") or 0) > max_part)
+        sizes = [int(e.get("size") or 0) for e in to_write]
         packed = pack_tapes(sizes, first_capacity, capacity)
         n_tapes = len(packed["tape_bytes"]) if sum(sizes) else 0
         uses_start = bool(start_tape and n_tapes and (first_capacity or 0) > 0)
@@ -261,6 +265,7 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             "start_tape": start_tape if uses_start else None,
             "bytes_per_tape": packed["tape_bytes"] if n_tapes else [],
             "files_too_large_for_a_tape": packed["too_large"],
+            "files_split_into_parts": split_count,
             "usable_bytes_per_tape": capacity,
         }
     finally:
@@ -310,6 +315,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Tapes needed:      {result['tapes_needed']}")
         for name, used in zip(result["tape_names"], result["bytes_per_tape"]):
             print(f"  {name}: {_human(used)}")
+    if result.get("files_split_into_parts"):
+        print(f"Note: {result['files_split_into_parts']} file(s) are larger than one tape and will be written in parts.")
     if result["files_too_large_for_a_tape"]:
         print(f"WARNING: {result['files_too_large_for_a_tape']} file(s) are larger than one tape and will be skipped.")
     return 0
