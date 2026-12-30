@@ -121,6 +121,9 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
     }
 
     const running = plan?.status === 'running'
+    const spareTapes = plan?.spare_tapes ?? []
+    const freshTapes = (plan?.new_tapes ?? []).filter(t => !spareTapes.includes(t))
+
     return (
         <div className="space-y-2 min-w-[260px]">
             <div className="flex items-center gap-2">
@@ -206,12 +209,18 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                             {plan.start_tape && (
                                 <>continues on <span className="font-mono text-primary">{plan.start_tape}</span>{(plan.new_tapes?.length || 0) > 0 ? ' + ' : ''}</>
                             )}
-                            {(plan.new_tapes?.length || 0) > 0 && (
-                                <span>needs {plan.new_tapes?.length} new tape{plan.new_tapes?.length === 1 ? '' : 's'}</span>
+                            {spareTapes.length > 0 && (
+                                <span>uses blank registered tape{spareTapes.length === 1 ? '' : 's'}{' '}
+                                    <span className="font-mono text-primary">{spareTapes.join(', ')}</span>
+                                    {freshTapes.length > 0 ? ' + ' : ''}
+                                </span>
                             )}
-                            {(plan.new_tapes?.length || 0) > 0 && (
+                            {freshTapes.length > 0 && (
+                                <span>needs {freshTapes.length} new tape{freshTapes.length === 1 ? '' : 's'}</span>
+                            )}
+                            {freshTapes.length > 0 && (
                                 <div className="text-[#71717a]">
-                                    Names are assigned when you start the backup (next free: <span className="font-mono">{plan.new_tapes?.[0]}</span>)
+                                    Names are assigned when you start the backup (next free: <span className="font-mono">{freshTapes[0]}</span>)
                                 </div>
                             )}
                         </div>

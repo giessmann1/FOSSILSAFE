@@ -112,9 +112,12 @@ def unused_registered_tapes(conn: sqlite3.Connection) -> List[str]:
     unfinished job: blank spares that should be used before new names."""
     try:
         rows = list(conn.execute(
+            # The catalog is the truth: a freshly formatted tape reports a little
+            # LTFS overhead as used bytes and may be marked 'used' by a stats
+            # refresh, yet holds no backed-up files.
             "SELECT t.barcode FROM tapes t "
-            "WHERE COALESCE(t.status, 'available') = 'available' "
-            "AND COALESCE(t.used_bytes, 0) = 0 "
+            "WHERE LOWER(COALESCE(t.status, 'available')) NOT IN "
+            "('error', 'damaged', 'retired', 'offline', 'cleaning', 'expired', 'recovery_needed', 'full') "
             "AND NOT EXISTS (SELECT 1 FROM archived_files a WHERE a.tape_barcode = t.barcode) "
             "ORDER BY t.barcode"
         ))

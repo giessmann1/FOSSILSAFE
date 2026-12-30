@@ -332,7 +332,8 @@ class BackupEngine:
         except ValueError:
             timeout = 0.0
         deadline = time.monotonic() + timeout if timeout > 0 else None
-        message = (f"Insert tape {barcode} ({position} of {total}) into drive {drive}. "
+        message = (f"Insert tape {barcode} ({position} of {total}) into drive {drive} "
+                   f"(press Eject first if another tape is in the drive). "
                    f"A new, unassigned tape is registered as {barcode} automatically.")
         self.db.add_job_log(job_id, "warning", message)
         self.db.update_job_status(job_id, 'queued_waiting_media', message=message)

@@ -309,21 +309,36 @@ def eject_manual_tape():
     lib_id = _get_library_id()
     owner_id = f"eject:{int(time.time() * 1000)}"
     acquired, busy_reason = drive_reservations.acquire(0, "manual_eject", owner_id, library_id=lib_id)
+    waiting_job = False
     if not acquired:
-        return error_response(busy_reason or "Drive is busy", status_code=409)
+        # A backup waiting for the next tape holds the drive but is idle: allow the
+        # operator to eject the full tape so the next one can be inserted.
+        reservation = drive_reservations.get_reservation(0, library_id=lib_id)
+        if hasattr(tape_controller, 'reservation_is_waiting_for_tape') and \
+                tape_controller.reservation_is_waiting_for_tape(reservation):
+            waiting_job = True
+        else:
+            return error_response(busy_reason or "Drive is busy", status_code=409)
     try:
         if not tape_controller.is_drive_only():
             return error_response('This endpoint is only for drive-only mode', status_code=400)
         
         previous_tape = getattr(tape_controller, 'mounted_tape', None)
-        tape_controller.unload_tape()
+        tape_controller.unload_tape(eject=True)
+        tape_controller._suppress_autoload = True
+        try:
+            tape_controller.manual_tape_barcode = None
+            tape_controller._set_mounted_tape(0, None)
+        except Exception:
+            pass
         
         current_app.log_info(f"Manual tape ejection confirmed: {previous_tape}", 'tape')
         return success_response(message='Tape ejected', data={'previous_tape': previous_tape})
     except Exception as e:
         return error_response(str(e))
     finally:
-        drive_reservations.release(0, owner_id, library_id=lib_id)
+        if not waiting_job:
+            drive_reservations.release(0, owner_id, library_id=lib_id)
 
 @tapes_bp.route('/api/library/load/<barcode>', methods=['POST'])
 @require_role('operator')
@@ -389,7 +404,10 @@ def unload_tape():
     if not acquired:
         return error_response(busy_reason or f"Drive {drive} is busy", status_code=409)
     try:
-        tape_controller.unload_tape(drive=drive)
+        # An operator pressing Unload means: eject the cartridge.
+        tape_controller.unload_tape(drive=drive, eject=True)
+        if tape_controller.is_drive_only():
+            tape_controller._suppress_autoload = True
         current_app.log_info(f"Drive {drive} unloaded", 'tape')
         return success_response(message=f"Drive {drive} unloaded")
     except Exception as e:
@@ -1702,6 +1720,7 @@ def load_inserted_tape():
     tape_controller = cast(Any, _get_controller())
     if not tape_controller or not hasattr(tape_controller, 'detect_inserted_tape'):
         return error_response("Tape hardware unavailable", status_code=503)
+    tape_controller._suppress_autoload = False  # explicit request from the operator
     det = tape_controller.detect_inserted_tape(0, try_load=True)
     if det.get('state') == 'not_loaded':
         return error_response("No cartridge could be loaded (is a tape inserted?)", status_code=409)

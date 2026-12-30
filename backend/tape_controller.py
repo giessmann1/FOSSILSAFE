@@ -684,6 +684,20 @@ class TapeLibraryController:
             self._detect_cache = (drive, time.monotonic(), dict(result))
         return result
 
+    def reservation_is_waiting_for_tape(self, reservation) -> bool:
+        """True if the drive is reserved by a job that is idle, waiting for the
+        operator to change the tape (the operator may eject and insert then)."""
+        if not isinstance(reservation, dict) or self.db is None:
+            return False
+        owner = reservation.get("owner_id")
+        try:
+            job = self.db.get_job(int(owner))
+        except (TypeError, ValueError):
+            return False
+        except Exception:
+            return False
+        return bool(job) and job.get("status") == "queued_waiting_media"
+
     def invalidate_drive_detection(self) -> None:
         self._detect_cache = None
 
@@ -696,7 +710,7 @@ class TapeLibraryController:
             reservation = drive_reservations.get_reservation(drive)
         except Exception:
             reservation = None
-        if reservation and not ignore_reservation:
+        if reservation and not ignore_reservation and not self.reservation_is_waiting_for_tape(reservation):
             return {"state": "busy", "name": self.manual_tape_barcode, "serial": None, "loaded": True,
                     "detail": reservation.get("operation") if isinstance(reservation, dict) else None}
         try:
@@ -1350,7 +1364,8 @@ class TapeLibraryController:
             return True
         cfg = getattr(self, '_config', None) or {}
         tape_cfg = cfg.get('tape', {}) if isinstance(cfg, dict) else {}
-        val = tape_cfg.get('drive_only_eject_after_job', True) if isinstance(tape_cfg, dict) else True
+        # Standalone drives never eject on their own; only an explicit Eject does.
+        val = tape_cfg.get('drive_only_eject_after_job', False) if isinstance(tape_cfg, dict) else False
         if isinstance(val, str):
             return val.strip().lower() not in ('0', 'false', 'no', 'off')
         return bool(val)
@@ -1371,7 +1386,13 @@ class TapeLibraryController:
         if not self.drive_only_mode:
             return True
         if self._medium_present(drive):
+            self._suppress_autoload = False
             return True
+        if getattr(self, '_suppress_autoload', False):
+            # The operator ejected the tape: never pull it back in automatically.
+            # A newly inserted cartridge is loaded by the drive itself, which
+            # clears this flag above.
+            return False
         dev_path = self._get_device(drive)
         res = self.command_runner.run(
             ['sudo', '-n', 'mt', '-f', dev_path, 'load'],
@@ -1699,8 +1720,10 @@ class TapeLibraryController:
         """
         Unload tape from drive back to its slot after confirming full LTFS release.
 
-        In drive-only mode, clears state after confirming eject/release unless eject=False
-        is passed to unmount and unlock the cartridge while keeping it seated.
+        In drive-only mode the cartridge is only ejected when eject=True is passed
+        explicitly (operator pressed Eject). Every other caller (jobs, format,
+        verification, restore, shutdown) unmounts and unlocks the cartridge but
+        leaves it loaded in the drive.
         """
         blocked = self._get_drive_release_block(drive)
         if blocked:
@@ -1720,7 +1743,7 @@ class TapeLibraryController:
                     mounted = status.get('loaded_tape')
                 if status.get('source_slot') is not None:
                     self._remember_home_slot(drive, status.get('source_slot'), mounted)
-            if not drive_has_tape:
+            if not drive_has_tape and not (self.drive_only_mode and eject is True):
                 self._log_event("info", "No tape currently loaded")
                 return True
 
@@ -1748,8 +1771,9 @@ class TapeLibraryController:
                         name="sg_prevent_allow",
                         allow_retry=False,
                     )
-                if eject is False:
+                if eject is not True:
                     self.manual_tape_barcode = mounted
+                    self._detect_cache = None
                     self._log_event(
                         "info",
                         f"Tape '{mounted}' unmounted and unlocked in drive {drive} (left loaded for reuse).",

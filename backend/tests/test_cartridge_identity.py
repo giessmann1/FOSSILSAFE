@@ -128,3 +128,28 @@ def test_unloaded_cartridge_is_loaded_and_recognised_when_asked():
     assert c.detect_inserted_tape()["state"] == "not_loaded"        # UI: no automatic load
     det = c.detect_inserted_tape(try_load=True)                      # job / register: load it
     assert det["state"] == "registered" and det["name"] == "TAPE-2"
+
+
+def test_tapes_are_never_ejected_unless_asked():
+    c = _detect_ctl("AD5DR4PNR5")
+    cmds = []
+    c.command_runner = SimpleNamespace(run=lambda cmd, **kw: cmds.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    c._get_drive_release_block = lambda drive: None
+    c._release_verified_at = {}
+    c.unmount_ltfs = lambda drive=0: True
+    c.mounted_tape = "TAPE-2"
+    c.manual_tape_barcode = "TAPE-2"
+    assert c.unload_tape(drive=0) is True                    # job cleanup: stays loaded
+    assert not any("offline" in cmd for cmd in cmds)
+    assert c.manual_tape_barcode == "TAPE-2"
+    c.unload_tape(drive=0, eject=True)                        # operator pressed Eject
+    assert any("offline" in cmd for cmd in cmds)
+
+
+def test_no_automatic_reload_after_manual_eject():
+    c = _detect_ctl(None, loaded=False)
+    loads = []
+    c.command_runner = SimpleNamespace(run=lambda cmd, **kw: loads.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    c._suppress_autoload = True
+    assert c.ensure_medium_loaded(0) is False
+    assert not any("load" in cmd for cmd in loads)

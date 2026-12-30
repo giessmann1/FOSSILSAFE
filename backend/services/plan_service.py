@@ -299,11 +299,13 @@ class PlanService:
             conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
             try:
                 names = tape_naming.allocate(conn, new_count)
+                spares = set(tape_naming.unused_registered_tapes(conn))
             finally:
                 conn.close()
         except Exception:
             return
         data["new_tapes"] = names
+        data["spare_tapes"] = [n for n in names if n in spares]
         data["tape_names"] = ([data["start_tape"]] if data.get("start_tape") else []) + names
 
     def suggest_start_tape(self, source_id: str) -> Optional[str]:

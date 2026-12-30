@@ -57,6 +57,22 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
         }
     }
 
+    const ejectTape = async () => {
+        setBusy(true)
+        setMessage('')
+        const res = await api.ejectDriveTape()
+        setBusy(false)
+        setMessage(res.success ? 'Tape ejected. Take it out of the drive.' : (res.error || 'Could not eject the tape'))
+        void load(true)
+    }
+
+    const ejectButton = (
+        <button type="button" disabled={busy} onClick={() => void ejectTape()}
+            className="h-7 px-2 rounded border border-[#3f3f46] text-[10px] font-bold uppercase text-[#e4e4e7] hover:text-white disabled:opacity-50">
+            Eject
+        </button>
+    )
+
     const loadTape = async () => {
         setBusy(true)
         setMessage('')
@@ -77,6 +93,7 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
                     {message && <div className="text-[10px] text-[#e4e4e7] mt-1">{message}</div>}
                 </div>
                 <div className="flex gap-2">
+                    {ejectButton}
                     <button type="button" disabled={busy} onClick={() => void register(false)}
                         className="h-8 px-3 rounded border border-amber-400/40 text-amber-200 text-[10px] font-bold uppercase disabled:opacity-50">
                         Register as {info.suggested_name}
@@ -109,6 +126,7 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
                         <span className="font-mono text-white font-bold">{info.name}</span>
                         {info.ltfs_formatted === false && <span className="text-amber-300"> · not formatted yet</span>}
                         {!info.loaded && <span> · unloaded</span>}
+                        <span className="ml-3">{ejectButton}</span>
                     </>
                 )}
                 {message && <div className="text-[10px] mt-1">{message}</div>}

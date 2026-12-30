@@ -54,3 +54,21 @@ def test_stock_counts_down_and_never_below_zero():
     assert tape_naming.take_from_stock(c) == 0
     with pytest.raises(ValueError):
         tape_naming.set_stock(c, -1)
+
+
+def test_freshly_formatted_tape_counts_as_spare():
+    c = sqlite3.connect(":memory:")
+    c.executescript(
+        "create table settings(key text primary key, value text);"
+        "create table tapes(barcode text, status text, used_bytes integer);"
+        "create table jobs(status text, tapes text);"
+        "create table archived_files(tape_barcode text);"
+        # LTFS stats refresh marks a blank, formatted tape as 'used' with some overhead
+        "insert into tapes values ('TAPE-01', 'used', 1048576);"
+        "insert into tapes values ('TAPE-03', 'error', 0);"
+        "insert into tapes values ('TAPE-04', 'available', 5000);"
+        "insert into archived_files values ('TAPE-04');"
+    )
+    tape_naming.save(c, {"prefix": "TAPE-", "digits": 2, "start": 1, "suffix": "", "generation": "L5"})
+    assert tape_naming.unused_registered_tapes(c) == ["TAPE-01"]
+    assert tape_naming.allocate(c, 2) == ["TAPE-01", "TAPE-02"]

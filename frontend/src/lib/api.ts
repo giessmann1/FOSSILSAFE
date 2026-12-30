@@ -257,6 +257,7 @@ export interface SourcePlan {
     tapes_needed?: number
     tape_names?: string[]
     new_tapes?: string[]
+    spare_tapes?: string[]
     start_tape?: string | null
     bytes_per_tape?: number[]
     files_too_large_for_a_tape?: number
@@ -1189,6 +1190,10 @@ export class ApiClient {
             used_bytes?: number
             warning?: string
         }>(`/api/drive-only/inserted${fresh ? '?fresh=1' : ''}`)
+    }
+
+    async ejectDriveTape() {
+        return this.request<{ previous_tape: string | null }>('/api/drive-only/eject-tape', { method: 'POST' })
     }
 
     async loadInsertedTape() {
