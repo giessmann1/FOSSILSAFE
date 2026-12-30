@@ -208,7 +208,28 @@ class PlanService:
         if data.get("status") == "running":
             # A plan that was running when the service stopped never finished.
             data["status"] = "interrupted"
+        if data.get("status") == "completed":
+            self._refresh_tape_names(data)
         return data
+
+    def _refresh_tape_names(self, data: Dict) -> None:
+        """Names are only a preview: recompute the next free ones at read time so
+        they reflect tapes registered or claimed by other jobs since the check."""
+        new_count = len(data.get("new_tapes") or [])
+        if not new_count:
+            return
+        try:
+            from backend.tools.plan import _connect_ro, next_free_names
+            conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
+            try:
+                names = next_free_names(conn, data.get("tape_prefix") or "FS",
+                                        (data.get("tape_generation") or "L5").upper(), new_count)
+            finally:
+                conn.close()
+        except Exception:
+            return
+        data["new_tapes"] = names
+        data["tape_names"] = ([data["start_tape"]] if data.get("start_tape") else []) + names
 
     def suggest_start_tape(self, source_id: str) -> Optional[str]:
         """Last tape written by a completed backup of this source, if it still has room."""

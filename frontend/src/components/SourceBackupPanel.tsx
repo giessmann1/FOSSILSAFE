@@ -87,11 +87,14 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
         setBusy(true)
         setMessage('')
         try {
+            // Re-read the plan so tape names are allocated now, not when the check ran.
+            const fresh = await api.getSourcePlan(sourceId)
+            const tapes = fresh.success && fresh.data?.plan?.tape_names?.length ? fresh.data.plan.tape_names : plan.tape_names
             const job = {
                 job_type: 'backup',
                 name: `${source.name}-${mode}-${new Date().toISOString().slice(0, 10)}`,
                 source_id: sourceId,
-                tapes: plan.tape_names,
+                tapes,
                 backup_mode: mode,
                 compression: 'none',
                 encryption: 'none' as const,
@@ -104,7 +107,7 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
             }
             const res = await api.createJob({ ...job, preflight_passed: true })
             if (!res.success || !res.data) throw new Error(res.error || 'Could not create the backup job')
-            setMessage(`Backup job #${res.data.job_id} started. Insert ${plan.tape_names[0]} when asked.`)
+            setMessage(`Backup job #${res.data.job_id} started with ${tapes.join(', ')}. Label new tapes with these names and insert ${tapes[0]} when asked.`)
             onJobCreated?.(res.data.job_id)
         } catch (e: unknown) {
             setMessage(e instanceof Error ? e.message : 'Backup failed to start')
@@ -195,14 +198,17 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                     )}
                     {plan.tapes_needed ? (
                         <div>
-                            {plan.tapes_needed} tape{plan.tapes_needed === 1 ? '' : 's'}:{' '}
-                            <span className="font-mono">
-                                {plan.tape_names?.map((t, i) => (
-                                    <span key={t} className={cn(i === 0 && plan.start_tape === t && "text-primary")}>
-                                        {i > 0 ? ', ' : ''}{t}{i === 0 && plan.start_tape === t ? ' (continue)' : ''}
-                                    </span>
-                                ))}
-                            </span>
+                            {plan.start_tape && (
+                                <>continues on <span className="font-mono text-primary">{plan.start_tape}</span>{(plan.new_tapes?.length || 0) > 0 ? ' + ' : ''}</>
+                            )}
+                            {(plan.new_tapes?.length || 0) > 0 && (
+                                <span>{plan.new_tapes?.length} new tape{plan.new_tapes?.length === 1 ? '' : 's'}</span>
+                            )}
+                            {(plan.new_tapes?.length || 0) > 0 && (
+                                <div className="text-[#71717a]">
+                                    Names are assigned when you start the backup (next free: <span className="font-mono">{plan.new_tapes?.[0]}</span>)
+                                </div>
+                            )}
                         </div>
                     ) : (
                         <div className="text-primary">Nothing new to back up</div>

@@ -146,8 +146,24 @@ def pack_tapes(sizes: List[int], first_capacity: Optional[int], capacity: int) -
 def next_free_names(conn: sqlite3.Connection, prefix: str, suffix: str, count: int, digits: int = 4) -> List[str]:
     pattern = re.compile(rf"^{re.escape(prefix)}(\d{{{digits}}}){re.escape(suffix)}$")
     used = set()
+    claimed = set()
     for row in conn.execute("SELECT barcode FROM tapes"):
-        m = pattern.match(row["barcode"] or "")
+        claimed.add(row["barcode"] or "")
+    # Tapes named in jobs that have not finished yet are taken too, even if the
+    # cartridge has not been inserted (and therefore not registered) yet.
+    try:
+        for row in conn.execute(
+            "SELECT tapes FROM jobs WHERE status IN ('pending', 'queued', 'running', 'paused', "
+            "'waiting_for_drive', 'queued_waiting_media', 'initializing', 'verifying')"
+        ):
+            try:
+                claimed.update(json.loads(row["tapes"] or "[]"))
+            except (TypeError, ValueError):
+                pass
+    except sqlite3.Error:
+        pass
+    for barcode in claimed:
+        m = pattern.match(str(barcode or ""))
         if m:
             used.add(int(m.group(1)))
     names, n = [], 1

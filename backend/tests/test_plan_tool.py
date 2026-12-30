@@ -31,3 +31,17 @@ def test_fast_plan_detects_new_changed_and_unchanged():
     plan = fast_plan(files, manifest)
     assert sorted(e["path"] for e in plan["skipped"]) == ["a", "c"]
     assert {e["path"]: e["reason"] for e in plan["to_backup"]} == {"b": "CHANGED", "d": "NEW"}
+
+
+def test_next_free_names_skips_registered_and_claimed_tapes():
+    import sqlite3
+    from backend.tools.plan import next_free_names
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        "create table tapes(barcode text); insert into tapes values ('FS0001L5');"
+        "create table jobs(status text, tapes text);"
+        "insert into jobs values ('queued_waiting_media', '[\"FS0001L5\", \"FS0002L5\"]');"
+        "insert into jobs values ('completed', '[\"FS0003L5\"]');"
+    )
+    assert next_free_names(conn, "FS", "L5", 2) == ["FS0003L5", "FS0004L5"]
