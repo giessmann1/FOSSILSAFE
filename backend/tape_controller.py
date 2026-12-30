@@ -665,7 +665,7 @@ class TapeLibraryController:
         return None
 
     def detect_inserted_tape(self, drive: int = 0, ignore_reservation: bool = False,
-                             max_age: Optional[float] = None) -> Dict[str, Any]:
+                             max_age: Optional[float] = None, try_load: bool = False) -> Dict[str, Any]:
         """Drive-only: what is in the drive right now?
 
         Returns {"state": "empty" | "registered" | "unassigned" | "busy",
@@ -675,11 +675,11 @@ class TapeLibraryController:
         ``max_age`` (seconds) allows answering from a cached result; the cache is
         cleared whenever a tape is registered, loaded or unloaded.
         """
-        if max_age and not ignore_reservation:
+        if max_age and not ignore_reservation and not try_load:
             cached = getattr(self, "_detect_cache", None)
             if cached and cached[0] == drive and time.monotonic() - cached[1] <= max_age:
                 return dict(cached[2], cached=True)
-        result = self._detect_inserted_tape_uncached(drive, ignore_reservation)
+        result = self._detect_inserted_tape_uncached(drive, ignore_reservation, try_load)
         if not ignore_reservation and result.get("state") != "busy":
             self._detect_cache = (drive, time.monotonic(), dict(result))
         return result
@@ -687,7 +687,8 @@ class TapeLibraryController:
     def invalidate_drive_detection(self) -> None:
         self._detect_cache = None
 
-    def _detect_inserted_tape_uncached(self, drive: int, ignore_reservation: bool) -> Dict[str, Any]:
+    def _detect_inserted_tape_uncached(self, drive: int, ignore_reservation: bool,
+                                       try_load: bool = False) -> Dict[str, Any]:
         if not self.drive_only_mode:
             return {"state": "unsupported", "name": None, "serial": None, "loaded": False}
         try:
@@ -708,9 +709,20 @@ class TapeLibraryController:
             loaded = bool(self._medium_present(drive))
         except Exception:
             loaded = False
-        serial = self.get_cartridge_serial(drive)
-        if not serial and not loaded:
-            return {"state": "empty", "name": None, "serial": None, "loaded": False}
+        serial = self.get_cartridge_serial(drive) if loaded else None
+        if not loaded:
+            # An unloaded cartridge (e.g. after FossilSafe unloaded it) cannot be told
+            # apart from an empty drive without loading it; its MAM is unreadable.
+            if try_load:
+                try:
+                    loaded = bool(self.ensure_medium_loaded(drive))
+                except Exception:
+                    loaded = False
+                if loaded:
+                    self._detect_cache = None
+                    serial = self.get_cartridge_serial(drive)
+            if not loaded:
+                return {"state": "not_loaded", "name": None, "serial": None, "loaded": False}
         name = self._name_for_serial(serial) if serial else None
         if not name and self.manual_tape_barcode and not serial:
             name = self.manual_tape_barcode  # cartridge without readable MAM: trust the registration
@@ -721,7 +733,7 @@ class TapeLibraryController:
             return {"state": "registered", "name": name, "serial": serial, "loaded": loaded}
         return {"state": "unassigned", "name": None, "serial": serial, "loaded": loaded}
 
-    def identify_inserted_tape(self, drive: int = 0) -> Optional[str]:
+    def identify_inserted_tape(self, drive: int = 0, try_load: bool = False) -> Optional[str]:
         """Drive-only: return the registered name of the cartridge in the drive.
 
         Uses the in-memory registration if present; otherwise looks the cartridge's
@@ -734,6 +746,12 @@ class TapeLibraryController:
         if not self.drive_only_mode:
             return None
         serial = self.get_cartridge_serial(drive)
+        if not serial and try_load:
+            try:
+                if self.ensure_medium_loaded(drive):
+                    serial = self.get_cartridge_serial(drive)
+            except Exception:
+                serial = None
         name = self._name_for_serial(serial) if serial else None
         if name:
             self._log_event("info", f"Recognised cartridge {name} by serial {serial}")

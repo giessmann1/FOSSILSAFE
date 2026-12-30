@@ -1593,7 +1593,7 @@ def register_new_tape():
     db = cast(Any, getattr(current_app, 'db', None))
     if not tape_controller or not db or not hasattr(tape_controller, 'detect_inserted_tape'):
         return error_response("Services unavailable", status_code=503)
-    det = tape_controller.detect_inserted_tape(0)
+    det = tape_controller.detect_inserted_tape(0, try_load=True)
     if det.get('state') != 'unassigned':
         state = det.get('state')
         if state == 'registered':
@@ -1692,3 +1692,25 @@ def update_tape_stock():
     except ValueError as e:
         return error_response(str(e), status_code=400)
     return success_response(data={'blank_tapes_in_stock': count})
+
+
+
+@tapes_bp.route('/api/drive-only/load', methods=['POST'])
+@require_role('operator')
+def load_inserted_tape():
+    """Load (thread) a cartridge sitting unloaded in the standalone drive and report what it is."""
+    tape_controller = cast(Any, _get_controller())
+    if not tape_controller or not hasattr(tape_controller, 'detect_inserted_tape'):
+        return error_response("Tape hardware unavailable", status_code=503)
+    det = tape_controller.detect_inserted_tape(0, try_load=True)
+    if det.get('state') == 'not_loaded':
+        return error_response("No cartridge could be loaded (is a tape inserted?)", status_code=409)
+    data = dict(det)
+    db = cast(Any, getattr(current_app, 'db', None))
+    if det.get('state') == 'unassigned' and db is not None:
+        from backend.utils import tape_naming
+        try:
+            data['suggested_name'] = tape_naming.next_free_names(db._get_conn(), 1)[0]
+        except ValueError:
+            data['suggested_name'] = None
+    return success_response(data=data)

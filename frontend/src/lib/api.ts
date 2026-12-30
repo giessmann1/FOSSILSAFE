@@ -1180,7 +1180,7 @@ export class ApiClient {
 
     async getInsertedTape(fresh = false) {
         return this.request<{
-            state: 'empty' | 'registered' | 'unassigned' | 'busy' | 'unsupported'
+            state: 'empty' | 'not_loaded' | 'registered' | 'unassigned' | 'busy' | 'unsupported'
             name: string | null
             serial: string | null
             loaded: boolean
@@ -1189,6 +1189,12 @@ export class ApiClient {
             used_bytes?: number
             warning?: string
         }>(`/api/drive-only/inserted${fresh ? '?fresh=1' : ''}`)
+    }
+
+    async loadInsertedTape() {
+        return this.request<{ state: string; name: string | null; serial: string | null; loaded: boolean; suggested_name?: string | null }>(
+            '/api/drive-only/load', { method: 'POST' }
+        )
     }
 
     async registerNewTape(name?: string) {

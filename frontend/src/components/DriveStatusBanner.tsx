@@ -57,6 +57,15 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
         }
     }
 
+    const loadTape = async () => {
+        setBusy(true)
+        setMessage('')
+        const res = await api.loadInsertedTape()
+        setBusy(false)
+        if (!res.success) setMessage(res.error || 'No cartridge could be loaded')
+        void load(true)
+    }
+
     const box = "rounded border p-3 flex items-center justify-between gap-3 flex-wrap text-[11px]"
     if (info.state === 'unassigned') {
         return (
@@ -84,7 +93,16 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
         <div className={`${box} border-[#27272a] bg-[#121214] text-[#a1a1aa]`}>
             <div>
                 Drive:{' '}
-                {info.state === 'empty' && 'no tape inserted'}
+                {(info.state === 'empty' || info.state === 'not_loaded') && (
+                    <>
+                        no tape loaded
+                        <span className="text-[#71717a]"> (empty, or a cartridge sits unloaded in the drive)</span>
+                        <button type="button" disabled={busy} onClick={() => void loadTape()}
+                            className="ml-3 h-7 px-2 rounded border border-[#3f3f46] text-[10px] font-bold uppercase text-[#e4e4e7] hover:text-white disabled:opacity-50">
+                            {busy ? 'Loading…' : 'Load tape'}
+                        </button>
+                    </>
+                )}
                 {info.state === 'busy' && <>in use{info.name ? <> (<span className="font-mono text-white">{info.name}</span>)</> : ''}</>}
                 {info.state === 'registered' && (
                     <>

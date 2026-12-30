@@ -122,6 +122,11 @@ export default function TapeNamingSettings() {
                 ) : (
                     <div className="text-[10px] text-red-400">{error || 'No preview'}</div>
                 )}
+                {!error && (10 ** Number(form.digits)) - Number(form.start) < 100 && (
+                    <div className="text-[10px] text-amber-300">
+                        This scheme allows only {(10 ** Number(form.digits)) - Number(form.start)} names. Use more digits for a larger collection.
+                    </div>
+                )}
                 {length !== 8 && !error && (
                     <div className="text-[10px] text-amber-300">
                         Names are {length} characters long. Standard LTO barcode labels have 8 characters

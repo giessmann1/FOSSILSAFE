@@ -272,6 +272,8 @@ class BackupEngine:
             current = getattr(controller, 'manual_tape_barcode', None)
             if not current and hasattr(controller, 'identify_inserted_tape'):
                 try:
+                    current = controller.identify_inserted_tape(drive, try_load=True)
+                except TypeError:
                     current = controller.identify_inserted_tape(drive)
                 except Exception:
                     current = None
@@ -295,7 +297,10 @@ class BackupEngine:
             except Exception:
                 return False
             try:
-                det = controller.detect_inserted_tape(drive, ignore_reservation=True)
+                try:
+                    det = controller.detect_inserted_tape(drive, ignore_reservation=True, try_load=True)
+                except TypeError:
+                    det = controller.detect_inserted_tape(drive, ignore_reservation=True)
             except Exception:
                 return False
             if det.get('state') != 'unassigned':

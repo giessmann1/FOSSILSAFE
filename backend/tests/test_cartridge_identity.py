@@ -83,7 +83,7 @@ def _detect_ctl(serial, loaded=True):
 
 
 def test_detect_reports_empty_unassigned_and_registered():
-    assert _detect_ctl(None, loaded=False).detect_inserted_tape()["state"] == "empty"
+    assert _detect_ctl(None, loaded=False).detect_inserted_tape()["state"] == "not_loaded"
     c = _detect_ctl("NEWSERIAL1")
     det = c.detect_inserted_tape()
     assert det["state"] == "unassigned" and det["serial"] == "NEWSERIAL1"
@@ -109,3 +109,22 @@ def test_detection_is_cached_and_cleared_on_registration():
     c.set_manual_tape("FS0005L5")                # registration clears the cache
     assert c.detect_inserted_tape(max_age=20)["state"] == "registered"
     assert c.detect_inserted_tape()["state"] == "registered"   # no max_age: always fresh
+
+
+
+def test_unloaded_cartridge_is_loaded_and_recognised_when_asked():
+    c = _detect_ctl("AD5DR4PNR5", loaded=False)
+    c.set_manual_tape("TAPE-2")
+    c.manual_tape_barcode = None
+    c.mounted_tape = None
+    state = {"loaded": False}
+    c._medium_present = lambda drive=0: state["loaded"]
+
+    def load(drive=0):
+        state["loaded"] = True
+        return True
+
+    c.ensure_medium_loaded = load
+    assert c.detect_inserted_tape()["state"] == "not_loaded"        # UI: no automatic load
+    det = c.detect_inserted_tape(try_load=True)                      # job / register: load it
+    assert det["state"] == "registered" and det["name"] == "TAPE-2"
