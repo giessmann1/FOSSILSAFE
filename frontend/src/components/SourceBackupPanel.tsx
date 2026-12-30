@@ -183,7 +183,7 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                     </div>
                     {!!plan.files_missing_on_tape && (
                         <div className="text-amber-300">
-                            incl. {plan.files_missing_on_tape.toLocaleString()} unchanged file(s) whose tape copy is lost or damaged
+                            incl. {plan.files_missing_on_tape.toLocaleString()} unchanged file(s) whose tape was deleted
                         </div>
                     )}
                     {typeof plan.new_tape_fill_ratio === 'number' && (

@@ -395,7 +395,7 @@ export function ContextPanel({
                 </div>
 
                 {!isCleaningTape(tape) && (
-                    <TapeTrustActions key={`${tape.barcode}:${tape.trust_status || 'unknown'}`} barcode={tape.barcode} trust={tape.trust_status || 'unknown'} />
+                    <DeleteTapeAction barcode={tape.barcode} />
                 )}
 
                 {activeTab === 'manifest' ? (
@@ -619,47 +619,38 @@ export function ContextPanel({
 // .custom-scrollbar::-webkit-scrollbar-thumb { bg: #27272a; rounded: 4px; }
 
 
-function TapeTrustActions({ barcode, trust }: { barcode: string; trust: string }) {
-    const [current, setCurrent] = useState(trust)
+function DeleteTapeAction({ barcode }: { barcode: string }) {
     const [note, setNote] = useState('')
-    const bad = current === 'lost' || current === 'untrusted' || current === 'partial'
-    const apply = async (next: 'lost' | 'trusted') => {
-        if (next === 'lost' && !window.confirm(
-            `Mark ${barcode} as lost? Its files will be written again to new tapes by the next backup of their source.`)) return
-        const res = await api.setTapeTrust(barcode, next)
+    const [deleted, setDeleted] = useState(false)
+    const remove = async () => {
+        const typed = window.prompt(
+            `Delete ${barcode} from the library?\n\n` +
+            `Use this when the tape is lost or damaged. All files catalogued on it are forgotten ` +
+            `and will be backed up again by the next backup of their source. ` +
+            `The name ${barcode} will not be used for a new tape again.\n\n` +
+            `Type ${barcode} to confirm:`)
+        if (typed === null) return
+        if (typed.trim().toUpperCase() !== barcode.toUpperCase()) {
+            setNote('Name did not match; nothing was deleted.')
+            return
+        }
+        const res = await api.deleteTapeFromLibrary(barcode)
         if (res.success && res.data) {
-            setCurrent(res.data.trust_status)
-            setNote(next === 'lost'
-                ? `${res.data.catalogued_files} file(s) will be backed up again.`
-                : 'Tape counts as a valid copy again.')
+            setDeleted(true)
+            setNote(`${barcode} deleted. ${res.data.catalog_entries_removed} file entries removed; run "Check for changes" on the affected source.`)
         } else {
-            setNote(res.error || 'Could not change the tape status')
+            setNote(res.error || 'Could not delete the tape')
         }
     }
     return (
         <div className="mb-4 rounded border border-[#27272a] bg-[#18181b]/50 p-3 space-y-2">
-            <div className="text-[9px] text-[#a1a1aa] uppercase font-mono font-bold tracking-widest">Copy status</div>
-            {bad && (
-                <div className="text-[10px] text-amber-300">
-                    {current === 'partial'
-                        ? 'Some files on this tape failed verification; they will be written again by the next backup.'
-                        : 'This tape does not count as a valid copy; its files will be written again by the next backup.'}
-                </div>
+            <div className="text-[9px] text-[#a1a1aa] uppercase font-mono font-bold tracking-widest">Lost or damaged?</div>
+            {!deleted && (
+                <button type="button" onClick={() => void remove()}
+                    className="h-7 px-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 text-[10px] font-bold uppercase">
+                    Delete from library
+                </button>
             )}
-            <div className="flex gap-2">
-                {current !== 'lost' && (
-                    <button type="button" onClick={() => void apply('lost')}
-                        className="h-7 px-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 text-[10px] font-bold uppercase">
-                        Mark as lost
-                    </button>
-                )}
-                {bad && (
-                    <button type="button" onClick={() => void apply('trusted')}
-                        className="h-7 px-2 rounded border border-primary/30 bg-primary/10 text-primary text-[10px] font-bold uppercase">
-                        Mark as OK
-                    </button>
-                )}
-            </div>
             {note && <div className="text-[10px] text-[#a1a1aa]">{note}</div>}
         </div>
     )

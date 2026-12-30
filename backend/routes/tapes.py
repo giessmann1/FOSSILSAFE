@@ -6,7 +6,7 @@ import tempfile
 import time
 import hashlib
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from flask import Blueprint, current_app, request, jsonify, send_file, g
 from backend.utils.responses import success_response, error_response
 from backend.utils.validation import validate_tape_identifier
@@ -1417,37 +1417,59 @@ def save_calibration_mapping():
         return error_response(str(e))
 
 
-@tapes_bp.route('/api/tapes/<barcode>/trust', methods=['POST'])
-@require_role('admin')
-def set_tape_trust(barcode):
-    """Mark a tape as lost/damaged (its files are written again by the next backup
-    of their source) or as healthy again.
 
-    Body: {"trust_status": "lost" | "untrusted" | "partial" | "trusted" | "unknown",
-           "clear_damaged": bool}
+ACTIVE_JOB_STATUSES = ('pending', 'queued', 'running', 'paused', 'waiting_for_drive',
+                       'queued_waiting_media', 'initializing', 'verifying', 'cancelling')
+
+
+@tapes_bp.route('/api/tapes/<barcode>', methods=['DELETE'])
+@require_admin
+def delete_tape_from_library(barcode):
+    """Delete a tape (lost or damaged) from the library together with its catalog
+    entries. Files that were only on this tape are backed up again by the next
+    backup of their source. The name stays reserved so it is never suggested for
+    a new tape.
+
+    Requires ?confirm=<barcode> (or {"confirm": "<barcode>"} in the body).
     """
     db = cast(Any, getattr(current_app, 'db', None))
     if not db:
         return error_response("Database unavailable", status_code=503)
     data = request.get_json(silent=True) or {}
-    status = str(data.get('trust_status') or '').strip().lower()
-    allowed = ('lost', 'untrusted', 'partial', 'trusted', 'unknown')
-    if status not in allowed:
-        return error_response(f"trust_status must be one of {', '.join(allowed)}", status_code=400)
-    if not db.get_tape(barcode):
+    confirm = request.args.get('confirm') or data.get('confirm')
+    if confirm != barcode:
+        return error_response(f"Type the tape name to confirm: confirm={barcode}", status_code=400)
+    tape = db.get_tape(barcode)
+    if not tape:
         return error_response(f"Unknown tape {barcode}", status_code=404)
+    conn = db._get_conn()
+    for row in conn.execute(
+        "SELECT id, tapes FROM jobs WHERE status IN (%s)" % ",".join("?" * len(ACTIVE_JOB_STATUSES)),
+        ACTIVE_JOB_STATUSES,
+    ):
+        try:
+            job_tapes = json.loads(row['tapes'] or '[]')
+        except (TypeError, ValueError):
+            job_tapes = []
+        if barcode in job_tapes:
+            return error_response(f"Tape {barcode} is used by unfinished job {row['id']}", status_code=409)
+    controller = _get_controller()
+    if controller is not None and getattr(controller, 'manual_tape_barcode', None) == barcode:
+        try:
+            controller.manual_tape_barcode = None
+            controller._set_mounted_tape(0, None)
+        except Exception:
+            pass
     try:
-        from backend.utils import copy_health
-        conn = db._get_conn()
-        copy_health.ensure_schema(conn)
-        if data.get('clear_damaged') or status in ('trusted', 'unknown'):
-            conn.execute("DELETE FROM damaged_copies WHERE tape_barcode = ?", (barcode,))
-            conn.commit()
-        db.update_tape_trust_status(barcode, status)
-        files = len(db.get_files_by_tape(barcode) or [])
-        damaged = conn.execute("SELECT COUNT(*) FROM damaged_copies WHERE tape_barcode = ?", (barcode,)).fetchone()[0]
-        current_app.log_info(f"Tape {barcode} trust status set to {status}", 'tape')
-        return success_response(data={'barcode': barcode, 'trust_status': status,
-                                      'catalogued_files': files, 'damaged_copies': int(damaged)})
+        removed = conn.execute("SELECT COUNT(*) FROM archived_files WHERE tape_barcode = ?", (barcode,)).fetchone()[0]
+        conn.execute("DELETE FROM archived_files WHERE tape_barcode = ?", (barcode,))
+        conn.execute("DELETE FROM tapes WHERE barcode = ?", (barcode,))
+        conn.execute("DELETE FROM settings WHERE key = ?", (f"cartridge_serial.{barcode}",))
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                     (f"retired_tape.{barcode}", datetime.now(timezone.utc).isoformat()))
+        conn.commit()
     except Exception as e:
-        return error_response(str(e))
+        conn.rollback()
+        return error_response(f"Could not delete tape {barcode}: {e}")
+    current_app.log_info(f"Tape {barcode} deleted from library ({removed} catalog entries removed)", 'tape')
+    return success_response(message=f"Tape {barcode} deleted", data={'barcode': barcode, 'catalog_entries_removed': int(removed)})

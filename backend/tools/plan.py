@@ -169,6 +169,12 @@ def next_free_names(conn: sqlite3.Connection, prefix: str, suffix: str, count: i
                 pass
     except sqlite3.Error:
         pass
+    # Names of tapes deleted from the library stay reserved (their label still exists).
+    try:
+        for row in conn.execute("SELECT key FROM settings WHERE key LIKE 'retired_tape.%'"):
+            claimed.add(row["key"][len("retired_tape."):])
+    except sqlite3.Error:
+        pass
     for barcode in claimed:
         m = pattern.match(str(barcode or ""))
         if m:

@@ -114,9 +114,8 @@ def compute_incremental_plan(
             reason = PLAN_REASON_UNKNOWN
             to_backup.append({**entry, "reason": reason})
         elif snapshot_checksum == checksum:
-            # Unchanged since the last snapshot: skip only if a usable copy exists.
-            # ``catalog_index`` lists usable copies (lost/untrusted tapes and damaged
-            # copies are excluded), so a file whose copies are all gone is rewritten.
+            # Unchanged since the last snapshot: skip only if a catalogued copy still
+            # exists (a tape deleted from the library takes its copies with it).
             if not tape_present and (has_catalog or require_usable_copy):
                 reason = PLAN_REASON_MISSING
                 to_backup.append({**entry, "reason": reason})
@@ -2275,8 +2274,8 @@ class BackupEngine:
                     missing = (plan.get('summary') or {}).get('reason_counts', {}).get(PLAN_REASON_MISSING, 0)
                     if missing:
                         self.db.add_job_log(job_id, "warning",
-                                            f"{missing} unchanged file(s) have no usable copy on tape any more "
-                                            f"(lost, untrusted or damaged); writing them again")
+                                            f"{missing} unchanged file(s) have no copy on tape any more "
+                                            f"(their tape was deleted from the library); writing them again")
                 else:
                     self.db.add_job_log(
                         job_id,

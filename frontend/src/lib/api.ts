@@ -63,7 +63,7 @@ export interface Tape {
     mount_count?: number
     error_count?: number
     read_count?: number
-    trust_status?: 'trusted' | 'partial' | 'untrusted' | 'unknown' | 'lost'
+    trust_status?: 'trusted' | 'partial' | 'untrusted' | 'unknown'
     worm_lock?: boolean
     retention_expires_at?: string
     is_cleaning_tape?: boolean
@@ -1098,10 +1098,10 @@ export class ApiClient {
         })
     }
 
-    async setTapeTrust(barcode: string, trustStatus: 'lost' | 'untrusted' | 'partial' | 'trusted' | 'unknown') {
-        return this.request<{ barcode: string; trust_status: string; catalogued_files: number; damaged_copies: number }>(
-            `/api/tapes/${encodeURIComponent(barcode)}/trust`,
-            { method: 'POST', body: JSON.stringify({ trust_status: trustStatus }) }
+    async deleteTapeFromLibrary(barcode: string) {
+        return this.request<{ barcode: string; catalog_entries_removed: number }>(
+            `/api/tapes/${encodeURIComponent(barcode)}?confirm=${encodeURIComponent(barcode)}`,
+            { method: 'DELETE' }
         )
     }
 

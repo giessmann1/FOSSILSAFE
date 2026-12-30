@@ -101,3 +101,13 @@ page or automatically with `FOSSILSAFE_AUTO_FORMAT_NEW_TAPES=1`.
 API: `GET/POST /api/sources/<id>/plan`, `PUT /api/sources/<id>/settings`
 (`backup_mode`, `plan_interval_days`). Disable the scheduler with
 `FOSSILSAFE_DISABLE_PLAN_SCHEDULER=1`.
+
+## A tape is lost or damaged
+
+Open the tape (Tapes page) and use **Delete from library**, confirming with the
+tape name. Its catalog entries are removed, so every file that was only on that
+tape shows up again in the next "Check for changes" of its source and is
+written to a new tape by the next backup. Files that also exist on another tape
+are not affected. The deleted name stays reserved and is never suggested for a
+new tape. API: `DELETE /api/tapes/<barcode>?confirm=<barcode>` (refused while an
+unfinished job uses the tape).
