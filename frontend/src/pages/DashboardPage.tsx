@@ -443,6 +443,17 @@ export default function DashboardPage() {
         ? ((stats.used_capacity_bytes / stats.total_capacity_bytes) * 100).toFixed(1)
         : '0.0';
     const totalSlots = stats?.total_slots || (tapes.length > 0 ? tapes.length : 0);
+    // A standalone drive has no slots (tapes are registered with slot 0): show the
+    // registered tapes as a shelf instead of an empty slot grid.
+    const shelfMode = !stats?.total_slots && !tapes.some(t => t.location_type !== 'drive' && (t.slot_number ?? 0) >= 1);
+    const loadedBarcodes = new Set(drives.map(d => d.current_tape).filter(Boolean) as string[]);
+    const tapeStatusOf = (tape: Tape) => {
+        if (loadedBarcodes.has(tape.barcode) || tape.location_type === 'drive') return 'busy';
+        if (tape.status === 'offline') return 'offline';
+        if (tape.status === 'error') return 'error';
+        return 'online';
+    };
+    const shelfTapes = [...tapes].sort((a, b) => a.barcode.localeCompare(b.barcode, undefined, { numeric: true }));
 
     return (
         <div className="flex flex-col gap-6">
@@ -552,19 +563,47 @@ export default function DashboardPage() {
                     <div className="px-4 py-3 border-b border-[#27272a] flex justify-between items-center bg-[#18181b]/50">
                         <h2 className="text-[10px] font-bold text-white uppercase tracking-[0.2em] flex items-center gap-2">
                             <Grid className="text-primary size-3.5" />
-                            Library Matrix
+                            {shelfMode ? 'Tape Shelf' : 'Library Matrix'}
                         </h2>
                         <div className="flex gap-4 text-[9px] uppercase font-bold tracking-wider text-muted-foreground">
-                            <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-primary/40 border border-primary/60"></div> Online</div>
-                            <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-warning/40 border border-warning/60"></div> Busy</div>
+                            <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-primary/40 border border-primary/60"></div> {shelfMode ? 'Available' : 'Online'}</div>
+                            <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-warning/40 border border-warning/60"></div> {shelfMode ? 'In drive' : 'Busy'}</div>
                             <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-destructive/40 border border-destructive/60"></div> Error</div>
-                            <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-[#27272a]"></div> Empty</div>
+                            {!shelfMode && <div className="flex items-center gap-1.5"><div className="size-2 rounded-sm bg-[#27272a]"></div> Empty</div>}
                         </div>
                     </div>
                     <div className="p-5">
                         {tapes.length === 0 ? (
                             <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
                                 No tape data available
+                            </div>
+                        ) : shelfMode ? (
+                            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
+                                {shelfTapes.map((tape) => {
+                                    const status = tapeStatusOf(tape);
+                                    const inDrive = status === 'busy';
+                                    return (
+                                        <button
+                                            key={tape.barcode}
+                                            type="button"
+                                            aria-label={`${tape.barcode}${inDrive ? ' (in drive)' : ''} (${status})`}
+                                            title={`${tape.barcode}${inDrive ? ' · in drive' : ''}`}
+                                            onClick={(e) => handleTapeClick(tape, e)}
+                                            className={cn(
+                                                "aspect-[3/4] rounded-sm flex flex-col items-center justify-center gap-1 relative cursor-pointer transition-all border px-0.5",
+                                                selectedBarcodes.includes(tape.barcode) ? "ring-2 ring-primary ring-offset-1 ring-offset-black z-10" : "",
+                                                status === 'busy' ? "bg-warning/10 border-warning text-warning" :
+                                                    status === 'error' ? "bg-destructive/10 border-destructive text-destructive" :
+                                                        status === 'offline' ? "bg-[#18181b] border-[#27272a] text-[#3f3f46]" :
+                                                            "bg-primary/10 border-primary/30 text-primary-dim hover:bg-primary/20 hover:border-primary"
+                                            )}
+                                        >
+                                            <CassetteTape className="size-5" />
+                                            <span className="text-[8px] font-mono font-bold text-white/70 truncate max-w-full">{tape.barcode}</span>
+                                            {inDrive && <span className="text-[7px] font-bold uppercase tracking-wider">in drive</span>}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         ) : (
                             <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-12 gap-2">
