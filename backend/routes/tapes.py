@@ -1549,7 +1549,8 @@ def get_inserted_tape():
     db = cast(Any, getattr(current_app, 'db', None))
     if not tape_controller or not hasattr(tape_controller, 'detect_inserted_tape'):
         return error_response("Tape hardware unavailable", status_code=503)
-    det = tape_controller.detect_inserted_tape(0)
+    fresh = str(request.args.get('fresh') or '').lower() in ('1', 'true', 'yes')
+    det = tape_controller.detect_inserted_tape(0, max_age=None if fresh else 20)
     data = dict(det)
     if det.get('state') == 'unassigned' and db is not None:
         from backend.utils import tape_naming

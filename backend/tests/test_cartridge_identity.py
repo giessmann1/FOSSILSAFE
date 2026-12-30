@@ -91,3 +91,21 @@ def test_detect_reports_empty_unassigned_and_registered():
     c.manual_tape_barcode = None
     det = c.detect_inserted_tape()
     assert det == {"state": "registered", "name": "FS0002L5", "serial": "NEWSERIAL1", "loaded": True}
+
+
+def test_detection_is_cached_and_cleared_on_registration():
+    c = _detect_ctl("NEWSERIAL2")
+    calls = {"n": 0}
+    real = c.get_cartridge_serial
+
+    def counting(drive=0):
+        calls["n"] += 1
+        return real(drive)
+
+    c.get_cartridge_serial = counting
+    assert c.detect_inserted_tape(max_age=20)["state"] == "unassigned"
+    assert c.detect_inserted_tape(max_age=20)["state"] == "unassigned"
+    assert calls["n"] == 1                       # second answer came from the cache
+    c.set_manual_tape("FS0005L5")                # registration clears the cache
+    assert c.detect_inserted_tape(max_age=20)["state"] == "registered"
+    assert c.detect_inserted_tape()["state"] == "registered"   # no max_age: always fresh

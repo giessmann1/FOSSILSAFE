@@ -3,23 +3,31 @@ import { api } from "@/lib/api"
 
 type Inserted = Awaited<ReturnType<typeof api.getInsertedTape>>['data']
 
+// Last known drive state, shared across pages so the banner shows instantly
+// when switching pages and refreshes in the background.
+let lastKnown: Inserted | null = null
+
 /**
  * Standalone drive: shows what is inserted and lets the operator register an
  * unassigned tape under the next name of the naming scheme (optionally format it).
  */
 export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (name: string) => void }) {
-    const [info, setInfo] = useState<Inserted | null>(null)
+    const [info, setInfo] = useState<Inserted | null>(lastKnown)
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
 
-    const load = useCallback(async () => {
-        const res = await api.getInsertedTape()
-        if (res.success && res.data) setInfo(res.data)
+    const load = useCallback(async (fresh = false) => {
+        const res = await api.getInsertedTape(fresh)
+        if (res.success && res.data) {
+            lastKnown = res.data
+            setInfo(res.data)
+        }
     }, [])
 
     useEffect(() => {
-        queueMicrotask(() => { void load() })
-        const t = window.setInterval(() => void load(), 15000)
+        // Page switch: answer from the server cache (fast); polling asks the drive.
+        queueMicrotask(() => { void load(false) })
+        const t = window.setInterval(() => void load(true), 15000)
         return () => window.clearInterval(t)
     }, [load])
 
@@ -45,7 +53,7 @@ export default function DriveStatusBanner({ onRegistered }: { onRegistered?: (na
                 setMessage(`Registered as ${name}. Label the tape ${name}.`)
             }
             onRegistered?.(name)
-            void load()
+            void load(true)
         } catch (e: unknown) {
             setMessage(e instanceof Error ? e.message : 'Registration failed')
         } finally {

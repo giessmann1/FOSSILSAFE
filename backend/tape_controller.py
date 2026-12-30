@@ -664,13 +664,30 @@ class TapeLibraryController:
                 return key[len("cartridge_serial."):]
         return None
 
-    def detect_inserted_tape(self, drive: int = 0, ignore_reservation: bool = False) -> Dict[str, Any]:
+    def detect_inserted_tape(self, drive: int = 0, ignore_reservation: bool = False,
+                             max_age: Optional[float] = None) -> Dict[str, Any]:
         """Drive-only: what is in the drive right now?
 
         Returns {"state": "empty" | "registered" | "unassigned" | "busy",
                  "name": registered name or None, "serial": MAM serial or None,
                  "loaded": bool}. Never loads, mounts or writes anything.
+
+        ``max_age`` (seconds) allows answering from a cached result; the cache is
+        cleared whenever a tape is registered, loaded or unloaded.
         """
+        if max_age and not ignore_reservation:
+            cached = getattr(self, "_detect_cache", None)
+            if cached and cached[0] == drive and time.monotonic() - cached[1] <= max_age:
+                return dict(cached[2], cached=True)
+        result = self._detect_inserted_tape_uncached(drive, ignore_reservation)
+        if not ignore_reservation and result.get("state") != "busy":
+            self._detect_cache = (drive, time.monotonic(), dict(result))
+        return result
+
+    def invalidate_drive_detection(self) -> None:
+        self._detect_cache = None
+
+    def _detect_inserted_tape_uncached(self, drive: int, ignore_reservation: bool) -> Dict[str, Any]:
         if not self.drive_only_mode:
             return {"state": "unsupported", "name": None, "serial": None, "loaded": False}
         try:
@@ -726,6 +743,7 @@ class TapeLibraryController:
 
     def _set_mounted_tape(self, drive: int, barcode: Optional[str]):
         """Track mounted tape per drive."""
+        self._detect_cache = None
         self.mounted_tapes[drive] = barcode
         if drive == 0:
             self.mounted_tape = barcode

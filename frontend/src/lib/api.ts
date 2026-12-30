@@ -1168,7 +1168,7 @@ export class ApiClient {
         return this.request<{ started: SourcePlan[] }>('/api/sources/plan-all', { method: 'POST' })
     }
 
-    async getInsertedTape() {
+    async getInsertedTape(fresh = false) {
         return this.request<{
             state: 'empty' | 'registered' | 'unassigned' | 'busy' | 'unsupported'
             name: string | null
@@ -1178,7 +1178,7 @@ export class ApiClient {
             ltfs_formatted?: boolean
             used_bytes?: number
             warning?: string
-        }>('/api/drive-only/inserted')
+        }>(`/api/drive-only/inserted${fresh ? '?fresh=1' : ''}`)
     }
 
     async registerNewTape(name?: string) {
