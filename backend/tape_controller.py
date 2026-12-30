@@ -2395,7 +2395,7 @@ class TapeLibraryController:
                 '-o',
                 'devname=' + device_path,
                 '-o',
-                'umask=0027',
+                'umask=027',  # LTFS requires exactly 3 octal digits
             ]
 
             if hasattr(self, '_release_verified_at'):

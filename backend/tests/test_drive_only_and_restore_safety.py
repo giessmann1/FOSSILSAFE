@@ -113,7 +113,7 @@ def test_mount_ltfs_passes_umask_0027(tmp_path):
     assert ltfs_cmds, captured
     cmd = ltfs_cmds[0]
     assert f"devname={dev}" in cmd
-    assert "umask=0027" in cmd
+    assert "umask=027" in cmd
 
 
 def test_drive_only_load_auto_reloads_infers_gen_and_counts_mounts(tmp_path):
