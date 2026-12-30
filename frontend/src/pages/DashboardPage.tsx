@@ -228,7 +228,6 @@ export default function DashboardPage() {
         const newErrors: string[] = [];
         let telemetrySuccess = false;
         let currentTapes: Tape[] = [];
-        let hasCapacity = false;
 
         // Fetch jobs
         const jobsRes = await api.getJobs(10);
@@ -289,7 +288,6 @@ export default function DashboardPage() {
                 mailslot_enabled?: boolean;
             };
             const totalCap = apiData.total_capacity_bytes ?? 0;
-            hasCapacity = totalCap > 0;
 
             setStats({
                 cache_disk_percent: apiData.cache_disk_percent ?? apiData.disk_percent ?? 0,
@@ -302,11 +300,9 @@ export default function DashboardPage() {
                 mailslot_enabled: apiData.mailslot_enabled ?? false
             });
 
-            if (!hasCapacity && currentTapes.length === 0) {
-                telemetrySuccess = false;
-            } else {
-                telemetrySuccess = true;
-            }
+            // System resources (CPU, RAM, cache) are live whenever the stats call
+            // succeeded; an empty tape inventory must not grey them out.
+            telemetrySuccess = true;
         } else {
             if (tapesRes.success && tapesRes.data?.tapes) {
                 const onlineTapes = currentTapes.filter((t) => t.status !== 'offline').length;
