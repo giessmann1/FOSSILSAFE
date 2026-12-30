@@ -190,7 +190,7 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                         <div className="space-y-0.5">
                             <div className={cn("font-bold", plan.fills_new_tape ? "text-primary" : "text-[#a1a1aa]")}>
                                 {plan.fills_new_tape
-                                    ? `Ready: enough for ${plan.full_new_tapes || 1} new tape${(plan.full_new_tapes || 1) === 1 ? '' : 's'}`
+                                    ? `Ready: ${plan.new_tape_fill_ratio.toFixed(1)} tapes' worth of new data`
                                     : `${Math.round(plan.new_tape_fill_ratio * 100)}% of a new tape`}
                             </div>
                             <div className="h-1.5 w-full rounded bg-[#27272a] overflow-hidden">
@@ -207,7 +207,7 @@ export default function SourceBackupPanel({ source, onJobCreated }: { source: So
                                 <>continues on <span className="font-mono text-primary">{plan.start_tape}</span>{(plan.new_tapes?.length || 0) > 0 ? ' + ' : ''}</>
                             )}
                             {(plan.new_tapes?.length || 0) > 0 && (
-                                <span>{plan.new_tapes?.length} new tape{plan.new_tapes?.length === 1 ? '' : 's'}</span>
+                                <span>needs {plan.new_tapes?.length} new tape{plan.new_tapes?.length === 1 ? '' : 's'}</span>
                             )}
                             {(plan.new_tapes?.length || 0) > 0 && (
                                 <div className="text-[#71717a]">

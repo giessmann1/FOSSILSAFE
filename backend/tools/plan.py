@@ -218,7 +218,9 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
 
         from backend.utils import file_parts
         max_part = min(file_parts.max_part_bytes(native), capacity)
-        to_write = file_parts.split_entries([dict(e) for e in plan["to_backup"]], max_part)
+        from backend.utils.tape_packing import order_for_tapes
+        to_write = order_for_tapes(file_parts.split_entries([dict(e) for e in plan["to_backup"]], max_part),
+                                   first_capacity, capacity)
         split_count = sum(1 for e in plan["to_backup"] if int(e.get("size") or 0) > max_part)
         sizes = [int(e.get("size") or 0) for e in to_write]
         packed = pack_tapes(sizes, first_capacity, capacity)
@@ -248,6 +250,7 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             "new_tapes": names[1:] if uses_start else names,
             "start_tape": start_tape if uses_start else None,
             "bytes_per_tape": packed["tape_bytes"] if n_tapes else [],
+            "tapes_worth": round(sum(sizes) / capacity, 2) if capacity else 0,
             "files_too_large_for_a_tape": packed["too_large"],
             "files_split_into_parts": split_count,
             "usable_bytes_per_tape": capacity,

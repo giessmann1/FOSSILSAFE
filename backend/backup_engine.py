@@ -509,6 +509,24 @@ class BackupEngine:
                                 f"writing {len(e['split_parts'])} parts of up to {max_part / 1e12:.2f} TB")
         return out
 
+    def _order_for_tapes(self, job_id: int, entries: List[Dict], tapes: List[str]) -> List[Dict]:
+        """Reorder files tape by tape (first-fit decreasing) to use fewer tapes."""
+        if len(tapes) < 2 or len(entries) < 2:
+            return entries
+        from backend.utils.tape_packing import order_for_tapes
+        from backend.utils.validation import infer_lto_generation
+        try:
+            first = self.db.get_tape(tapes[0]) or {}
+            native_first = int(first.get('capacity_bytes') or infer_lto_generation(tapes[0])[1])
+            first_capacity = int(native_first * 0.95) - int(first.get('used_bytes') or 0)
+            capacity = int(infer_lto_generation(tapes[1])[1] * 0.95)
+            ordered = order_for_tapes(entries, max(0, first_capacity), capacity)
+            self.db.add_job_log(job_id, "info", f"Ordered {len(ordered)} files to fill {len(tapes)} tapes efficiently")
+            return ordered
+        except Exception as e:
+            self.db.add_job_log(job_id, "warning", f"Could not optimise file order for tapes: {e}")
+            return entries
+
     def _backup_file_part(self, file_info: dict, smb_path: str, mount_point: str, verify: bool,
                           source_type: str) -> Tuple[bool, str, Optional[int]]:
         """Write one byte range of a large file as its own LTFS file (streamed, no staging)."""
@@ -2407,6 +2425,9 @@ class BackupEngine:
             )
 
             files_to_backup = self._split_oversized(job_id, plan["to_backup"], tapes, source_type, encryption)
+            if not resume_state:
+                # Resumed jobs keep the original order so their checkpoint still matches.
+                files_to_backup = self._order_for_tapes(job_id, files_to_backup, tapes)
             progress.total_files = plan_summary["to_backup_files"]
             progress.total_bytes = plan_summary["to_backup_bytes"]
 
