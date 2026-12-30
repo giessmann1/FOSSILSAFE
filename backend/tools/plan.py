@@ -150,45 +150,24 @@ def pack_tapes(sizes: List[int], first_capacity: Optional[int], capacity: int) -
     return {"tape_bytes": tapes, "too_large": too_large}
 
 
-def next_free_names(conn: sqlite3.Connection, prefix: str, suffix: str, count: int, digits: int = 4) -> List[str]:
-    pattern = re.compile(rf"^{re.escape(prefix)}(\d{{{digits}}}){re.escape(suffix)}$")
-    used = set()
-    claimed = set()
-    for row in conn.execute("SELECT barcode FROM tapes"):
-        claimed.add(row["barcode"] or "")
-    # Tapes named in jobs that have not finished yet are taken too, even if the
-    # cartridge has not been inserted (and therefore not registered) yet.
-    try:
-        for row in conn.execute(
-            "SELECT tapes FROM jobs WHERE status IN ('pending', 'queued', 'running', 'paused', "
-            "'waiting_for_drive', 'queued_waiting_media', 'initializing', 'verifying')"
-        ):
-            try:
-                claimed.update(json.loads(row["tapes"] or "[]"))
-            except (TypeError, ValueError):
-                pass
-    except sqlite3.Error:
-        pass
-    # Names of tapes deleted from the library stay reserved (their label still exists).
-    try:
-        for row in conn.execute("SELECT key FROM settings WHERE key LIKE 'retired_tape.%'"):
-            claimed.add(row["key"][len("retired_tape."):])
-    except sqlite3.Error:
-        pass
-    for barcode in claimed:
-        m = pattern.match(str(barcode or ""))
-        if m:
-            used.add(int(m.group(1)))
-    names, n = [], 1
-    while len(names) < count:
-        if n not in used:
-            names.append(f"{prefix}{n:0{digits}d}{suffix}")
-        n += 1
-    return names
+def next_free_names(conn: sqlite3.Connection, prefix: Optional[str] = None, suffix: Optional[str] = None,
+                    count: int = 1, digits: Optional[int] = None) -> List[str]:
+    """Next free tape names in the configured naming scheme (Settings -> Tape Naming).
+
+    Explicit prefix/suffix/digits override the stored scheme (used by the CLI)."""
+    from backend.utils import tape_naming
+    cfg = tape_naming.load(conn)
+    if prefix is not None:
+        cfg["prefix"] = prefix
+    if suffix is not None:
+        cfg["suffix"] = suffix
+    if digits is not None:
+        cfg["digits"] = digits
+    return tape_naming.next_free_names(conn, count, tape_naming.validate(cfg))
 
 
 def run_plan(source: str, mode: str = "incremental", exact: bool = False,
-             start_tape: Optional[str] = None, generation: str = "L5", prefix: str = "FS",
+             start_tape: Optional[str] = None, generation: Optional[str] = None, prefix: Optional[str] = None,
              usable: float = DEFAULT_USABLE_FRACTION, progress=None) -> Dict:
     """Compute a backup plan for ``source`` and return a result dict.
 
@@ -221,6 +200,11 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
             plan = fast_plan(files, manifest, copy_health.usable_paths(conn, source))
             basis = f"incremental vs snapshot of job {manifest.get('job_id')} (size + mtime)"
 
+        from backend.utils import tape_naming
+        naming = tape_naming.load(conn)
+        if prefix is not None:
+            naming["prefix"] = prefix
+        generation = (generation or naming["generation"]).upper()
         native = infer_lto_generation(f"X{generation}")[1]
         capacity = int(native * usable)
         first_capacity = None
@@ -247,7 +231,7 @@ def run_plan(source: str, mode: str = "incremental", exact: bool = False,
                 n_tapes = len(packed["tape_bytes"])
         new_needed = n_tapes - (1 if uses_start else 0)
         names = ([start_tape] if uses_start else []) + \
-            next_free_names(conn, prefix, generation.upper(), max(0, new_needed))
+            tape_naming.next_free_names(conn, max(0, new_needed), tape_naming.validate(naming))
 
         return {
             "source": source,
@@ -279,8 +263,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--mode", choices=["incremental", "full"], default="incremental")
     ap.add_argument("--exact", action="store_true", help="use SHA-256 like a real job (fills the checksum cache)")
     ap.add_argument("--start-tape", help="first tape to append to (uses its remaining space)")
-    ap.add_argument("--generation", default="L5", help="LTO barcode suffix for new tapes (default L5)")
-    ap.add_argument("--prefix", default="FS", help="tape name prefix for suggestions (default FS)")
+    ap.add_argument("--generation", default=None, help="LTO generation of new tapes, e.g. L5 (default: Settings -> Tape Naming)")
+    ap.add_argument("--prefix", default=None, help="tape name prefix for suggestions (default: Settings -> Tape Naming)")
     ap.add_argument("--usable", type=float, default=DEFAULT_USABLE_FRACTION,
                     help="usable fraction of native capacity (default 0.95)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")

@@ -219,11 +219,11 @@ class PlanService:
         if not new_count:
             return
         try:
-            from backend.tools.plan import _connect_ro, next_free_names
+            from backend.tools.plan import _connect_ro
+            from backend.utils import tape_naming
             conn = _connect_ro(os.path.join(get_data_dir(), "lto_backup.db"))
             try:
-                names = next_free_names(conn, data.get("tape_prefix") or "FS",
-                                        (data.get("tape_generation") or "L5").upper(), new_count)
+                names = tape_naming.next_free_names(conn, new_count)
             finally:
                 conn.close()
         except Exception:

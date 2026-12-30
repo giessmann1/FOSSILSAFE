@@ -126,3 +126,11 @@ their own checksum; the whole-file checksum is kept in the catalog.
   `cat name.part*of002 > name`.
 - The file counts as backed up only when every part was written; deleting a
   tape that holds one of its parts queues the whole file again.
+
+## Tape naming
+
+Settings -> Tape Naming sets the scheme for names suggested for new tapes:
+prefix, number of digits, start number, suffix and the tape generation of new
+tapes (used for capacity and part sizes). Preview shows the next free names.
+Existing tapes keep their names; names of registered tapes, tapes in unfinished
+jobs and deleted tapes are never suggested again. API: `GET/PUT /api/tape-naming`.

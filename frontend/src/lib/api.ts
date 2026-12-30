@@ -193,6 +193,14 @@ export interface ScheduleRecord {
     confirm_archive_delete?: boolean
 }
 
+export interface TapeNaming {
+    prefix: string
+    digits: number
+    start: number
+    suffix: string
+    generation: string
+}
+
 export interface SourcePlan {
     source_id: string
     status: 'running' | 'completed' | 'failed' | 'interrupted'
@@ -1104,6 +1112,24 @@ export class ApiClient {
             `/api/tapes/${encodeURIComponent(barcode)}?confirm=${encodeURIComponent(barcode)}`,
             { method: 'DELETE' }
         )
+    }
+
+    async getTapeNaming() {
+        return this.request<{ naming: TapeNaming; preview: string[]; generations?: string[]; warning?: string }>('/api/tape-naming')
+    }
+
+    async previewTapeNaming(naming: TapeNaming) {
+        return this.request<{ naming: TapeNaming; preview: string[] }>('/api/tape-naming', {
+            method: 'PUT',
+            body: JSON.stringify({ ...naming, preview_only: true })
+        })
+    }
+
+    async updateTapeNaming(naming: TapeNaming) {
+        return this.request<{ naming: TapeNaming; preview: string[]; saved: boolean }>('/api/tape-naming', {
+            method: 'PUT',
+            body: JSON.stringify(naming)
+        })
     }
 
     async getSourcePlan(sourceId: string) {

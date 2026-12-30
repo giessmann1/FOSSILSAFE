@@ -1473,3 +1473,44 @@ def delete_tape_from_library(barcode):
         return error_response(f"Could not delete tape {barcode}: {e}")
     current_app.log_info(f"Tape {barcode} deleted from library ({removed} catalog entries removed)", 'tape')
     return success_response(message=f"Tape {barcode} deleted", data={'barcode': barcode, 'catalog_entries_removed': int(removed)})
+
+
+@tapes_bp.route('/api/tape-naming', methods=['GET'])
+@require_role('viewer')
+def get_tape_naming():
+    """Naming scheme for new tapes, with the next free names as preview."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    from backend.utils import tape_naming
+    conn = db._get_conn()
+    cfg = tape_naming.load(conn)
+    try:
+        preview = tape_naming.next_free_names(conn, 3, cfg)
+    except ValueError as e:
+        preview = []
+        return success_response(data={'naming': cfg, 'preview': preview, 'warning': str(e)})
+    return success_response(data={'naming': cfg, 'preview': preview, 'generations': list(tape_naming.GENERATIONS)})
+
+
+@tapes_bp.route('/api/tape-naming', methods=['PUT'])
+@require_admin
+def update_tape_naming():
+    """Change the naming scheme for new tapes. Existing tapes keep their names."""
+    db = cast(Any, getattr(current_app, 'db', None))
+    if not db:
+        return error_response("Database unavailable", status_code=503)
+    from backend.utils import tape_naming
+    data = request.get_json(silent=True) or {}
+    conn = db._get_conn()
+    try:
+        if data.get('preview_only'):
+            cfg = tape_naming.validate(data)
+        else:
+            cfg = tape_naming.save(conn, data)
+        preview = tape_naming.next_free_names(conn, 3, cfg)
+    except ValueError as e:
+        return error_response(str(e), status_code=400)
+    if not data.get('preview_only'):
+        current_app.log_info(f"Tape naming scheme changed to {tape_naming.format_name(cfg, cfg['start'])}", 'tape')
+    return success_response(data={'naming': cfg, 'preview': preview, 'saved': not data.get('preview_only')})

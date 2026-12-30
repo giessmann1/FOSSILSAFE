@@ -10,13 +10,14 @@ import { useToast } from "@/contexts/toastStore"
 import AddUserModal from "@/components/AddUserModal"
 import CatalogExportModal from "@/components/maintenance/CatalogExportModal"
 import ConfirmationModal from "@/components/ui/ConfirmationModal"
+import TapeNamingSettings from "@/components/TapeNamingSettings"
 import DiagnosticsHistory from "@/components/DiagnosticsHistory"
 import HealthChecksList from "@/components/diagnostics/HealthChecksList"
 import { AppIcon } from "@/components/ui/AppIcon"
 import { Loader2 } from "lucide-react"
 import WebhooksPanel from "@/components/WebhooksPanel"
 
-const TABS = ['General', 'Users', 'SSO/OIDC', 'Automation', 'Notifications', 'Audit Log', 'Diagnostics', 'Maintenance'];
+const TABS = ['General', 'Tape Naming', 'Users', 'SSO/OIDC', 'Automation', 'Notifications', 'Audit Log', 'Diagnostics', 'Maintenance'];
 
 const DEFAULT_NOTIFICATION_CONFIG = {
     smtp: { enabled: false, host: '', port: 587, user: '', password: '', encryption: 'starttls' },
@@ -886,6 +887,8 @@ export default function SettingsPage() {
                 </div>
             )}
 
+
+            {activeTab === 'Tape Naming' && <TapeNamingSettings />}
 
             {/* Users Tab */}
             {
