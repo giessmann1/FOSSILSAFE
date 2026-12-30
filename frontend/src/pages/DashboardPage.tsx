@@ -446,9 +446,11 @@ export default function DashboardPage() {
     // A standalone drive has no slots (tapes are registered with slot 0): show the
     // registered tapes as a shelf instead of an empty slot grid.
     const shelfMode = !stats?.total_slots && !tapes.some(t => t.location_type !== 'drive' && (t.slot_number ?? 0) >= 1);
+    // Only the drive itself knows what it holds: a tape record's location is not
+    // updated when a standalone drive ejects, so it would mark old tapes as loaded.
     const loadedBarcodes = new Set(drives.map(d => d.current_tape).filter(Boolean) as string[]);
     const tapeStatusOf = (tape: Tape) => {
-        if (loadedBarcodes.has(tape.barcode) || tape.location_type === 'drive') return 'busy';
+        if (loadedBarcodes.has(tape.barcode)) return 'busy';
         if (tape.status === 'offline') return 'offline';
         if (tape.status === 'error') return 'error';
         return 'online';
